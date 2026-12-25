@@ -1,0 +1,22 @@
+services:
+  backend:
+    build: ./backend
+    env_file:
+      - .env.example
+    environment:
+      - DATABASE_PATH=/data/reporadar.db
+      - CORS_ORIGINS=["http://localhost:8080","http://127.0.0.1:8080"]
+    volumes:
+      - reporadar_data:/data
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  reporadar_data:

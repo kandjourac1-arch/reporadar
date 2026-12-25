@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an enhancement or new module for REPORADAR
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or opportunity
+      description: What developer problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the feature, UX, and any backend endpoint or schema changes.
+    validations:
+      required: true
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Alignment with REPORADAR principles
+      options:
+        - label: Works locally without mandatory paid APIs
+        - label: Keeps external repository analysis read-only (never executes untrusted code)
+        - label: Stays lightweight on 8 GB RAM laptops
