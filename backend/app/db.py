@@ -105,6 +105,12 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_repos_pushed
                 ON repositories(pushed_at DESC);
 
+            CREATE TABLE IF NOT EXISTS discovery_cache (
+                cache_key TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                cached_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS repo_snapshots (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 repo_id INTEGER NOT NULL,

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import { api } from "../api/client";
-import type { CollectionView, RepositorySummary } from "../types";
+import type { CollectionView, RepositorySummary, DiscoveryProvider, DiscoveredRepository } from "../types";
+import { isSafeHttpUrl } from "../utils/format";
 import { RepoCard } from "../components/RepoCard";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { PageHeader } from "../components/PageHeader";
@@ -17,7 +18,12 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
-  const [searchScope, setSearchScope] = useState<"tracked" | "github">("tracked");
+  const [searchScope, setSearchScope] = useState<"tracked" | "github" | DiscoveryProvider>("tracked");
+  const [discovered, setDiscovered] = useState<DiscoveredRepository[]>([]);
+  const [hasNext, setHasNext] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [workspace, setWorkspace] = useState("");
+  const external = searchScope !== "tracked" && searchScope !== "github";
   const [language, setLanguage] = useState("");
   const [category, setCategory] = useState("");
   const [minStars, setMinStars] = useState("0");
@@ -42,6 +48,22 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       setError(null);
       const parsedStars = Math.max(0, Number.parseInt(minStars, 10) || 0);
       const parsedForks = Math.max(0, Number.parseInt(minForks, 10) || 0);
+
+      if (searchScope !== "tracked" && searchScope !== "github") {
+        setDiscovered([]);
+        setItems([]);
+        setTotal(0);
+        setHasNext(false);
+        setStale(false);
+        if (search.trim().length < 2 || (searchScope === "bitbucket" && !workspace.trim())) return;
+        const params = new URLSearchParams({ provider: searchScope, q: search.trim(), page: String(targetPage), page_size: "12" });
+        if (searchScope === "bitbucket") params.set("workspace", workspace.trim());
+        const result = await api.discoverRepositories(params);
+        setDiscovered(result.items);
+        setHasNext(result.has_next);
+        setStale(result.stale);
+        return;
+      }
 
       let res;
       if (searchScope === "github" && search.trim()) {
@@ -146,7 +168,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         title="Trending Radar"
         description={
           <span className="font-mono text-xs text-ink-muted tabular-nums">
-            {total} repositories matching {searchScope === "github" && search.trim() ? "GitHub search" : "local filters"}
+            {external ? `${discovered.length} results on this page` : `${total} repositories matching ${searchScope === "github" && search.trim() ? "GitHub search" : "local filters"}`}
           </span>
         }
         actions={
@@ -195,22 +217,15 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
               className="input-field w-full pl-9"
             />
           </div>
-          <div className="inline-flex rounded-lg border border-rule p-0.5 bg-canvas" role="group" aria-label="Search scope">
-            <button
-              type="button"
-              onClick={() => { setPage(1); setSearchScope("tracked"); }}
-              className={`px-2.5 py-1.5 rounded-md text-[11px] ${searchScope === "tracked" ? "bg-accent/[0.12] text-ink" : "text-ink-muted hover:text-ink"}`}
-            >
-              Tracked
-            </button>
-            <button
-              type="button"
-              onClick={() => { setPage(1); setSearchScope("github"); }}
-              className={`px-2.5 py-1.5 rounded-md text-[11px] ${searchScope === "github" ? "bg-accent/[0.12] text-ink" : "text-ink-muted hover:text-ink"}`}
-            >
-              GitHub
-            </button>
-          </div>
+          <select aria-label="Search platform" className="input-field" value={searchScope}
+            onChange={(e) => { setPage(1); setSearchScope(e.target.value as typeof searchScope); }}>
+            <option value="tracked">Tracked locally</option>
+            <option value="github">GitHub</option>
+            <option value="gitlab">GitLab</option>
+            <option value="bitbucket">Bitbucket</option>
+            <option value="codeberg">Codeberg</option>
+          </select>
+          {!external && <>
           <input
             value={language}
             list="reporadar-languages"
@@ -236,8 +251,10 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
               </option>
             ))}
           </select>
+          </>}
         </div>
 
+        {!external && (
         <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-rule">
           <select
             value={periodFilter}
@@ -290,6 +307,15 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
             Apply Filters
           </button>
         </div>
+        )}
+        {external && <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {searchScope === "bitbucket" && <input value={workspace} onChange={(e) => setWorkspace(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleApply()} placeholder="Bitbucket workspace ID" className="input-field" />}
+            <p className="font-mono text-[10px] text-ink-muted">Enter at least two characters to search.{searchScope === "bitbucket" ? " Bitbucket searches within the specified workspace." : ""}</p>
+          </div>
+          <button type="button" onClick={handleApply} className="btn-secondary">Search</button>
+        </div>}
         {searchScope === "github" && search.trim() && (
           <p className="font-mono text-[10px] text-ink-muted pt-1">
             GitHub search is sorted by stars. Results are cached in the local index for later analysis.
@@ -351,6 +377,23 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         <div className="py-16 font-mono text-xs text-ink-muted text-center border-b border-rule">
           Loading repositories…
         </div>
+      ) : external ? (
+        <div className="space-y-3">
+          {stale && <div className="notice-ok">Showing previously cached results. The platform is currently unavailable.</div>}
+          {discovered.length === 0 ? <div className="panel p-10 text-center text-sm text-ink-secondary">
+            {searchScope === "bitbucket" && !workspace.trim() ? "Enter a Bitbucket workspace ID to search." : search.trim().length < 2 ? "Enter a search term to discover repositories." : "No repositories found."}
+          </div> : <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {discovered.map((repo) => <article key={`${repo.provider}:${repo.external_id}`} className="panel p-5 space-y-3">
+              <div className="eyebrow">{repo.provider}</div>
+              <h3 className="font-semibold text-ink break-words">{repo.full_name}</h3>
+              <p className="text-sm text-ink-secondary">{repo.description || "No description provided."}</p>
+              <div className="font-mono text-xs text-ink-muted">
+                {[repo.language, repo.stars !== null ? `★ ${repo.stars}` : null, repo.forks !== null ? `Forks ${repo.forks}` : null].filter(Boolean).join(" · ")}
+              </div>
+              {isSafeHttpUrl(repo.url) && <a href={repo.url} target="_blank" rel="noreferrer noopener" className="text-accent text-xs">Open repository ↗</a>}
+            </article>)}
+          </div>}
+        </div>
       ) : items.length === 0 ? (
         <div className="panel p-10 text-center text-sm text-ink-secondary">
           No repositories match your filters. Try adjusting them or select{" "}
@@ -369,7 +412,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         </div>
       )}
 
-      {total > 12 && (
+      {(external ? page > 1 || hasNext : total > 12) && (
         <div className="flex items-center justify-between pt-5 border-t border-rule">
           <button
             type="button"
@@ -380,11 +423,11 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
             ← Previous
           </button>
           <span className="font-mono text-xs text-ink-muted tabular-nums">
-            Page {page} / {totalPages}
+            Page {page}{external ? "" : ` / ${totalPages}`}
           </span>
           <button
             type="button"
-            disabled={page >= totalPages}
+            disabled={external ? !hasNext || page >= 100 : page >= totalPages}
             onClick={() => setPage((p) => p + 1)}
             className="btn-secondary"
           >

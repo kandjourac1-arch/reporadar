@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.schemas import RepositorySearchResponse, UserProfile
 from app.services.auth import get_current_user
+from app.services.discovery import DiscoveryError, DiscoveryProvider, DiscoveryResponse, discover
 from app.services.github_client import GitHubAPIError, GitHubClient
 from app.services.repo_store import (
     get_repositories_by_ids,
@@ -12,6 +13,26 @@ from app.services.repo_store import (
 )
 
 router = APIRouter(prefix="/api/repositories", tags=["Repositories"])
+
+
+@router.get("/discover", response_model=DiscoveryResponse)
+async def discover_repositories(
+    provider: DiscoveryProvider,
+    q: str = Query(..., min_length=2, max_length=120),
+    page: int = Query(default=1, ge=1, le=100),
+    page_size: int = Query(default=12, ge=1, le=50),
+    workspace: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,100}$"),
+    _: UserProfile = Depends(get_current_user),
+) -> DiscoveryResponse:
+    query = " ".join(q.split())
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Enter at least two characters.")
+    if provider == "bitbucket" and not workspace:
+        raise HTTPException(status_code=422, detail="Enter a Bitbucket workspace.")
+    try:
+        return await discover(provider, query, page, page_size, workspace if provider == "bitbucket" else None)
+    except DiscoveryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/search", response_model=RepositorySearchResponse)

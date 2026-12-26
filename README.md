@@ -43,6 +43,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, schema, V
 |---|---|
 | **Dashboard** | Tracked repos, new in 24h (`first_seen`), analyzed reports, collections, top languages, snapshot star timeline, emerging trends, and top Viral Score projects. |
 | **Trending Radar** | Sync & filter GitHub repos by period (`day`, `week`, `month`), language (autocomplete), category, min stars/forks, search (name/description/topics), and global sort (`stars`, `viral`, `forks`, `updated`) with pagination. |
+| **Platform search** | Search public GitLab and Codeberg repositories, or repositories in a specified Bitbucket workspace. Results link to their original platform and are cached locally. |
 | **Viral Score (0–100)** | Weighted scoring: Star Growth (35%), Fork Progression (20%), Dev Activity (20%), Community Signals (15%), Consistency (10%) with per-criterion explanations and visual breakdown bars. |
 | **Repository Intelligence** | 8-section static report, language chart, root file list, dependency detection (`package.json`, `requirements.txt`, `pyproject.toml`, `Cargo.toml`, `go.mod`), snapshot growth chart, saved offline report list, MD/JSON exports, and optional Ollama summary. |
 | **Trend Detector** | Word-boundary keyword clustering across tracked repositories with star totals, average Viral Score, top languages, and clickable samples. |

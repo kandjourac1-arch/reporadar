@@ -4,6 +4,7 @@ import type {
   BillingOverview,
   CollectionView,
   DashboardStats,
+  DiscoveryResponse,
   DigestGenerateRequest,
   DigestResponse,
   IdeaProposal,
@@ -126,6 +127,8 @@ export const api = {
     request<TrendingResponse>(`/api/trending?${params.toString()}`),
   searchRepositories: (params: URLSearchParams) =>
     request<RepositorySearchResponse>(`/api/repositories/search?${params.toString()}`),
+  discoverRepositories: (params: URLSearchParams) =>
+    request<DiscoveryResponse>(`/api/repositories/discover?${params.toString()}`),
   getRepoSnapshots: (repoId: number) =>
     request<SnapshotPoint[]>(`/api/trending/${repoId}/snapshots`),
   syncTrending: (payload: {

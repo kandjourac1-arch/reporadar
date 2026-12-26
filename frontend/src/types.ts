@@ -69,6 +69,27 @@ export interface RepositorySearchResponse {
   message: string | null;
 }
 
+export type DiscoveryProvider = "gitlab" | "bitbucket" | "codeberg";
+
+export interface DiscoveredRepository {
+  provider: DiscoveryProvider;
+  external_id: string;
+  full_name: string;
+  description: string | null;
+  url: string;
+  language: string | null;
+  stars: number | null;
+  forks: number | null;
+  updated_at: string | null;
+}
+
+export interface DiscoveryResponse {
+  items: DiscoveredRepository[];
+  has_next: boolean;
+  cached_at: string;
+  stale: boolean;
+}
+
 export interface SyncResponse {
   synced_count: number;
   last_synced_at: string;
