@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import settings
-from app.db import init_db
+from app.db import get_db, init_db
 from app.main import app
 from app.services.discovery import (
     DiscoveredRepository,
@@ -15,10 +15,13 @@ from app.services.discovery import (
     DiscoveryResponse,
     RepositoryReference,
     UnifiedSearchResponse,
+    _search_github_unified,
     detect_repository_reference,
     fetch_repository,
+    github_search_cache_key,
     search_all,
 )
+from app.services.github_client import GitHubAPIError
 from app.services.github_client import GitHubClient
 from app.services.repo_store import query_repositories, upsert_repository
 
@@ -201,7 +204,7 @@ async def test_search_all_merges_ranks_and_tolerates_provider_failure(temp_db, m
                 url="https://github.com/acme/python-tool", description="helper toolkit",
                 language="Python", stars=900,
             )
-        ], 40, True
+        ], 40, True, False
 
     async def fake_discover(provider, query, page, size, workspace=None, language=None, min_stars=0):
         if provider == "codeberg":
@@ -359,3 +362,135 @@ def test_search_endpoints_detect_and_unified(temp_db, monkeypatch):
     with patch("app.routers.repositories.search_all", new=not_found):
         missing = client.get("/api/repositories/search-all", params={"q": "https://gitlab.com/group/missing"})
         assert missing.status_code == 404
+
+
+def _age_github_cache(query: str, page: int, page_size: int) -> None:
+    key = github_search_cache_key(query, page, page_size, None, 0, 0, "auto")
+    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    with get_db() as conn:
+        updated = conn.execute(
+            "UPDATE discovery_cache SET cached_at = ? WHERE cache_key = ?", (old, key)
+        ).rowcount
+    assert updated == 1
+
+
+def test_github_search_route_serves_cache_and_recovers_from_rate_limit(temp_db):
+    fake_items = [_raw_repo(901, "onyx-dot-app/onyx", 33000, 2000)]
+    mock_search = AsyncMock(return_value=(fake_items, 1, {"rate_limit_remaining": 9}))
+    client = TestClient(app)
+
+    with patch("app.routers.repositories.GitHubClient.search_repositories", new=mock_search):
+        first = client.get("/api/repositories/search", params={"q": "Onyx", "page_size": 8})
+        assert first.status_code == 200
+        assert first.json()["items"][0]["full_name"] == "onyx-dot-app/onyx"
+        assert first.json()["offline_mode"] is False
+        assert mock_search.call_count == 1
+
+        # A repeated search inside the TTL is served from cache without using GitHub quota.
+        second = client.get("/api/repositories/search", params={"q": "Onyx", "page_size": 8})
+        assert second.status_code == 200
+        assert second.json()["items"][0]["full_name"] == "onyx-dot-app/onyx"
+        assert mock_search.call_count == 1
+
+        # Once the cache is stale, a rate-limited GitHub still yields the cached page.
+        _age_github_cache("Onyx", 1, 8)
+        mock_search.side_effect = GitHubAPIError("GitHub API rate limit exceeded.", status_code=429)
+        third = client.get("/api/repositories/search", params={"q": "Onyx", "page_size": 8})
+        assert third.status_code == 200
+        payload = third.json()
+        assert payload["items"][0]["full_name"] == "onyx-dot-app/onyx"
+        assert payload["offline_mode"] is True
+        assert "cached" in payload["message"].lower()
+        assert mock_search.call_count == 2
+
+        # A brand-new query with no cache and no local match still returns the rate-limit error.
+        failed = client.get("/api/repositories/search", params={"q": "zzzz-no-cache-query"})
+        assert failed.status_code == 429
+
+        # Previously indexed repositories remain searchable locally when GitHub is down.
+        upsert_repository(_raw_repo(902, "obscure-org/obscure-onyx-fork", 3, 0))
+        local = client.get("/api/repositories/search", params={"q": "obscure-onyx"})
+        assert local.status_code == 200
+        assert local.json()["offline_mode"] is True
+        assert local.json()["items"][0]["full_name"] == "obscure-org/obscure-onyx-fork"
+
+
+@pytest.mark.asyncio
+async def test_unified_github_search_cache_and_stale_fallback(temp_db, monkeypatch):
+    class FakeGitHub:
+        def __init__(self):
+            self.calls = 0
+            self.fail = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def search_repositories(self, query, page=1, per_page=10, language=None, min_stars=0, **kwargs):
+            self.calls += 1
+            if self.fail:
+                raise GitHubAPIError("GitHub API rate limit exceeded.", status_code=429)
+            return (
+                [{
+                    "id": 11,
+                    "full_name": "onyx-dot-app/onyx",
+                    "html_url": "https://github.com/onyx-dot-app/onyx",
+                    "description": "Open-source AI platform",
+                    "language": "Python",
+                    "stargazers_count": 33000,
+                    "forks_count": 2000,
+                }],
+                250,
+                {"rate_limit_remaining": 9},
+            )
+
+    fake = FakeGitHub()
+    monkeypatch.setattr("app.services.discovery.GitHubClient", lambda: fake)
+
+    items, total, has_next, stale = await _search_github_unified("Onyx", 1, 8)
+    assert items[0].full_name == "onyx-dot-app/onyx"
+    assert total == 250
+    assert has_next is True
+    assert stale is False
+    assert fake.calls == 1
+
+    # Fresh cache hit: GitHub is not called again.
+    items, total, has_next, stale = await _search_github_unified("Onyx", 1, 8)
+    assert items[0].full_name == "onyx-dot-app/onyx"
+    assert stale is False
+    assert fake.calls == 1
+
+    # Stale cache + rate limit: serve cached data flagged as stale.
+    _age_github_cache("Onyx", 1, 8)
+    fake.fail = True
+    items, total, has_next, stale = await _search_github_unified("Onyx", 1, 8)
+    assert items[0].full_name == "onyx-dot-app/onyx"
+    assert stale is True
+    assert fake.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_search_all_falls_back_to_local_index_when_all_platforms_fail(temp_db, monkeypatch):
+    upsert_repository(_raw_repo(951, "obscure-org/local-onyx", 2, 0))
+
+    async def failing_github(query, page, size, language=None, min_stars=0):
+        raise GitHubAPIError("GitHub API rate limit exceeded.", status_code=429)
+
+    async def failing_discover(provider, query, page, size, workspace=None, language=None, min_stars=0):
+        raise DiscoveryError(f"{provider} is currently unavailable.")
+
+    monkeypatch.setattr("app.services.discovery._search_github_unified", failing_github)
+    monkeypatch.setattr("app.services.discovery.discover", failing_discover)
+
+    result = await search_all("local-onyx")
+    assert [item.full_name for item in result.items] == ["obscure-org/local-onyx"]
+    assert result.items[0].provider == "github"
+    assert result.sources == {"local": 1}
+    assert result.stale is True
+    assert set(result.errors) == {"gitlab", "codeberg", "gitea", "github"}
+    assert "local index" in (result.message or "")
+
+    with pytest.raises(DiscoveryError):
+        await search_all("no-local-match-anywhere")

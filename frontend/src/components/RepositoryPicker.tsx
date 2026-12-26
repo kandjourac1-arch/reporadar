@@ -91,10 +91,14 @@ export function RepositoryPicker({ onSelect }: Props) {
     setLoading(true);
     setError(null);
     setMessage(null);
-    const params = new URLSearchParams({ page: String(page), page_size: "8", sort_by: "stars" });
+    const params = new URLSearchParams({ page: String(page), page_size: "8" });
     if (term) {
+      // Best-match relevance surfaces exact and niche repositories ahead of popular ones.
       params.set("q", term);
       params.set("source", scope);
+      params.set("sort", "auto");
+    } else {
+      params.set("sort_by", "stars");
     }
 
     const request = term

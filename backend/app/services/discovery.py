@@ -525,21 +525,113 @@ async def resolve_repository(
     return result
 
 
+_GITHUB_SEARCH_CACHE_TTL_SECONDS = 600
+
+
+def github_search_cache_key(
+    query: str,
+    page: int,
+    page_size: int,
+    language: str | None = None,
+    min_stars: int = 0,
+    min_forks: int = 0,
+    sort: str = "auto",
+) -> str:
+    return json.dumps(
+        [
+            "github-search",
+            query.casefold(),
+            int(page),
+            int(page_size),
+            (language or "").strip().casefold() or None,
+            max(0, int(min_stars or 0)),
+            max(0, int(min_forks or 0)),
+            (sort or "auto").lower(),
+        ],
+        ensure_ascii=False,
+    )
+
+
+def read_github_search_cache(cache_key: str) -> tuple[dict | None, bool]:
+    """Return `(payload, is_fresh)` for cached GitHub search results."""
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT payload, cached_at FROM discovery_cache WHERE cache_key = ?",
+            (cache_key,),
+        ).fetchone()
+    if not row:
+        return None, False
+    try:
+        payload = json.loads(row["payload"])
+    except (TypeError, ValueError):
+        return None, False
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        return None, False
+    cached_at = row["cached_at"]
+    try:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(cached_at)).total_seconds()
+    except (TypeError, ValueError):
+        age = -1
+    payload["cached_at"] = cached_at
+    return payload, 0 <= age < _GITHUB_SEARCH_CACHE_TTL_SECONDS
+
+
+def write_github_search_cache(
+    cache_key: str,
+    raw_items: list[dict],
+    total: int,
+    rate_limit_remaining: int | None = None,
+) -> str:
+    now = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "items": [item for item in raw_items if isinstance(item, dict)],
+        "total": max(0, int(total or 0)),
+        "rate_limit_remaining": rate_limit_remaining,
+    }
+    with get_db() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO discovery_cache (cache_key, payload, cached_at) VALUES (?, ?, ?)",
+            (cache_key, json.dumps(payload, ensure_ascii=False), now),
+        )
+    return now
+
+
 async def _search_github_unified(
     query: str,
     page: int,
     size: int,
     language: str | None = None,
     min_stars: int = 0,
-) -> tuple[list[DiscoveredRepository], int, bool]:
-    async with GitHubClient() as github:
-        raw_items, total, _ = await github.search_repositories(
-            query,
-            page=page,
-            per_page=size,
-            language=language,
-            min_stars=min_stars,
-        )
+) -> tuple[list[DiscoveredRepository], int, bool, bool]:
+    """Search GitHub through the shared cache, tolerating rate limits with stale data."""
+    cache_key = github_search_cache_key(query, page, size, language, min_stars, 0, "auto")
+    cached, fresh = read_github_search_cache(cache_key)
+    stale = False
+    raw_items: list[dict] = []
+    total = 0
+
+    if cached is not None and fresh:
+        raw_items = [item for item in cached.get("items", []) if isinstance(item, dict)]
+        total = int(cached.get("total") or len(raw_items))
+    else:
+        try:
+            async with GitHubClient() as github:
+                raw_items, total, meta = await github.search_repositories(
+                    query,
+                    page=page,
+                    per_page=size,
+                    language=language,
+                    min_stars=min_stars,
+                )
+            write_github_search_cache(cache_key, raw_items, total, meta.get("rate_limit_remaining"))
+        except GitHubAPIError:
+            if cached is not None and cached.get("items"):
+                raw_items = [item for item in cached.get("items", []) if isinstance(item, dict)]
+                total = int(cached.get("total") or len(raw_items))
+                stale = True
+            else:
+                raise
+
     items: list[DiscoveredRepository] = []
     for raw in raw_items:
         if isinstance(raw, dict):
@@ -547,7 +639,7 @@ async def _search_github_unified(
             if item is not None:
                 items.append(item)
     has_next = page * size < total if total else len(raw_items) == size
-    return items, int(total or 0), has_next
+    return items, int(total or 0), has_next, stale
 
 
 async def search_all(
@@ -648,11 +740,12 @@ async def search_all(
             continue
         successful += 1
         if provider == "github":
-            gh_items, total, gh_has_next = outcome  # type: ignore[misc]
+            gh_items, total, gh_has_next, gh_stale = outcome  # type: ignore[misc]
             items.extend(gh_items)
             sources[provider] = len(gh_items)
             github_total = max(0, int(total or 0))
             has_next = has_next or bool(gh_has_next)
+            stale = stale or bool(gh_stale)
         else:
             response: DiscoveryResponse = outcome  # type: ignore[assignment]
             items.extend(response.items)
@@ -662,6 +755,49 @@ async def search_all(
             stale = stale or response.stale
 
     if successful == 0:
+        # Every network provider failed (offline or rate-limited). Fall back to the
+        # local index so previously discovered repositories stay searchable.
+        from app.services.repo_store import query_repositories
+
+        local_repos, local_total = query_repositories(
+            search=clean_query,
+            language=clean_language,
+            min_stars=effective_min_stars,
+            page=page,
+            page_size=page_size,
+        )
+        if local_repos:
+            local_items = [
+                DiscoveredRepository(
+                    provider="github",
+                    external_id=str(repo.id),
+                    full_name=repo.full_name,
+                    description=repo.description,
+                    url=repo.html_url,
+                    language=repo.language,
+                    stars=repo.stars,
+                    forks=repo.forks,
+                    updated_at=repo.pushed_at or repo.updated_at,
+                )
+                for repo in local_repos
+            ]
+            detail = "; ".join(f"{PROVIDER_LABELS[p]}: {msg}" for p, msg in errors.items())
+            return UnifiedSearchResponse(
+                items=local_items,
+                total=local_total,
+                page=page,
+                page_size=page_size,
+                has_next=page * page_size < local_total,
+                cached_at=datetime.now(timezone.utc).isoformat(),
+                stale=True,
+                detected=None,
+                sources={"local": len(local_items)},
+                errors=errors,
+                message=(
+                    "Search platforms are unavailable right now; showing matching "
+                    f"repositories from your local index. {detail}"
+                ).strip(),
+            )
         detail = "; ".join(f"{PROVIDER_LABELS[p]}: {msg}" for p, msg in errors.items())
         raise DiscoveryError(f"No search platform is available right now. {detail}".strip())
 

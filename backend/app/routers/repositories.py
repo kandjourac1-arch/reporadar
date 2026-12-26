@@ -15,8 +15,11 @@ from app.services.discovery import (
     UnifiedSearchResponse,
     detect_repository_reference,
     discover,
+    github_search_cache_key,
+    read_github_search_cache,
     resolve_repository,
     search_all,
+    write_github_search_cache,
 )
 from app.services.github_client import GitHubAPIError, GitHubClient
 from app.services.repo_store import (
@@ -171,21 +174,25 @@ async def search_repositories(
             source=source,
         )
 
-    try:
-        async with GitHubClient() as github:
-            raw_items, total, meta = await github.search_repositories(
-                clean_query,
-                page=page,
-                per_page=page_size,
-                language=language,
-                min_stars=min_stars,
-                min_forks=min_forks,
-                sort=sort,
-            )
-        for raw in raw_items:
-            if isinstance(raw, dict) and raw.get("id") and raw.get("full_name"):
+    cache_sort = "auto" if sort in ("auto", "best") else sort
+    cache_key = github_search_cache_key(
+        clean_query, page, page_size, language, min_stars, min_forks, cache_sort
+    )
+    cached_payload, cache_fresh = read_github_search_cache(cache_key)
+
+    def _remote_response(
+        raw_items: list,
+        total: int,
+        rate_limit_remaining: int | None,
+        *,
+        offline_mode: bool = False,
+        message: str | None = None,
+    ) -> RepositorySearchResponse:
+        valid_raw = [raw for raw in raw_items if isinstance(raw, dict)]
+        for raw in valid_raw:
+            if raw.get("id") and raw.get("full_name"):
                 upsert_repository(raw)
-        ids = [int(raw["id"]) for raw in raw_items if isinstance(raw, dict) and raw.get("id")]
+        ids = [int(raw["id"]) for raw in valid_raw if raw.get("id")]
         by_id = get_repositories_by_ids(ids)
         items = [by_id[repo_id] for repo_id in ids if repo_id in by_id]
         return RepositorySearchResponse(
@@ -195,9 +202,48 @@ async def search_repositories(
             page_size=page_size,
             total_pages=max(1, math.ceil(total / page_size)) if total else 1,
             source=source,
-            rate_limit_remaining=meta.get("rate_limit_remaining"),
+            offline_mode=offline_mode,
+            rate_limit_remaining=rate_limit_remaining,
+            message=message,
         )
+
+    # Serve fresh cached search pages without consuming GitHub's search quota
+    # (unauthenticated search is limited to 10 requests/minute).
+    if cached_payload is not None and cache_fresh:
+        return _remote_response(
+            list(cached_payload.get("items", [])),
+            int(cached_payload.get("total") or 0),
+            cached_payload.get("rate_limit_remaining"),
+        )
+
+    try:
+        async with GitHubClient() as github:
+            raw_items, total, meta = await github.search_repositories(
+                clean_query,
+                page=page,
+                per_page=page_size,
+                language=language,
+                min_stars=min_stars,
+                min_forks=min_forks,
+                sort=cache_sort,
+            )
+        write_github_search_cache(
+            cache_key, raw_items, total, meta.get("rate_limit_remaining")
+        )
+        return _remote_response(raw_items, total, meta.get("rate_limit_remaining"))
     except GitHubAPIError as exc:
+        # Fall back to the last cached page for this exact query first.
+        if cached_payload is not None and cached_payload.get("items"):
+            return _remote_response(
+                list(cached_payload.get("items", [])),
+                int(cached_payload.get("total") or 0),
+                cached_payload.get("rate_limit_remaining"),
+                offline_mode=True,
+                message=(
+                    "GitHub is unavailable or rate-limited right now; "
+                    "showing cached results for this search."
+                ),
+            )
         # The local index remains useful when GitHub is unavailable or rate-limited.
         local_items, local_total = query_repositories(
             search=clean_query,
