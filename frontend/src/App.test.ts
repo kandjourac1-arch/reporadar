@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, downloadAuthenticated } from "./api/client";
 import type { ViralScoreResult } from "./types";
 import {
+  detectRepositoryInput,
   formatBytes,
   formatRelativeDate,
   isSafeHttpUrl,
@@ -54,10 +55,61 @@ describe("REPORADAR frontend types & utilities", () => {
       owner: "tiangolo",
       name: "fastapi",
     });
+    expect(parseRepoFullName("https://github.com/tiangolo/fastapi")).toEqual({
+      owner: "tiangolo",
+      name: "fastapi",
+    });
+    expect(parseRepoFullName("https://github.com/tiangolo/fastapi/tree/master/docs")).toEqual({
+      owner: "tiangolo",
+      name: "fastapi",
+    });
+    expect(parseRepoFullName("git@github.com:tiangolo/fastapi.git")).toEqual({
+      owner: "tiangolo",
+      name: "fastapi",
+    });
+    expect(parseRepoFullName("https://gitlab.com/group/project")).toBeNull();
     expect(parseRepoFullName("/")).toBeNull();
     expect(parseRepoFullName("only-one")).toBeNull();
     expect(parseRepoFullName("../secret")).toBeNull();
     expect(parseRepoFullName("a/b/c")).toBeNull();
+  });
+
+  it("detects repository links across hosting platforms", () => {
+    expect(detectRepositoryInput("https://gitlab.com/group/sub/project/-/issues/42")).toEqual({
+      provider: "gitlab",
+      fullName: "group/sub/project",
+      url: "https://gitlab.com/group/sub/project",
+      explicit: true,
+    });
+    expect(detectRepositoryInput("https://bitbucket.org/atlassian/python-bitbucket/src/HEAD/")).toEqual({
+      provider: "bitbucket",
+      fullName: "atlassian/python-bitbucket",
+      url: "https://bitbucket.org/atlassian/python-bitbucket",
+      explicit: true,
+    });
+    expect(detectRepositoryInput("codeberg.org/forgejo/forgejo")).toEqual({
+      provider: "codeberg",
+      fullName: "forgejo/forgejo",
+      url: "https://codeberg.org/forgejo/forgejo",
+      explicit: true,
+    });
+    expect(detectRepositoryInput("gitea:gitea/act_runner")).toEqual({
+      provider: "gitea",
+      fullName: "gitea/act_runner",
+      url: "https://gitea.com/gitea/act_runner",
+      explicit: true,
+    });
+    expect(detectRepositoryInput("psf/requests")).toEqual({
+      provider: "github",
+      fullName: "psf/requests",
+      url: "https://github.com/psf/requests",
+      explicit: false,
+    });
+    expect(detectRepositoryInput("https://evil.example/a/b")).toBeNull();
+    expect(detectRepositoryInput("javascript:alert(1)")).toBeNull();
+    expect(detectRepositoryInput("https://github.com/a/..")).toBeNull();
+    expect(detectRepositoryInput("https://user:pass@github.com/a/b")).toBeNull();
+    expect(detectRepositoryInput("hello world")).toBeNull();
   });
 
   it("formats relative dates safely", () => {

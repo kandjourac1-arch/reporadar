@@ -30,7 +30,7 @@ def list_trending(
     period: str | None = Query(default=None, pattern="^(day|week|month)$"),
     min_stars: int = Query(default=0, ge=0, le=10_000_000),
     min_forks: int = Query(default=0, ge=0, le=10_000_000),
-    sort_by: str = Query(default="stars", pattern="^(stars|forks|viral|updated)$"),
+    sort_by: str = Query(default="stars", pattern="^(stars|forks|viral|updated|relevance)$"),
     page: int = Query(default=1, ge=1, le=10_000),
     page_size: int = Query(default=20, ge=1, le=50),
     _: UserProfile = Depends(get_current_user),

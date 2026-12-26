@@ -39,6 +39,7 @@ import { ViralScoreBadge, ViralScorePanel } from "../components/ViralScoreBadge"
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, SectionHeading, Skeleton, Toggle } from "../components/ui";
 import {
+  detectRepositoryInput,
   isSafeHttpUrl,
   parseRepoFullName,
   triggerTextDownload,
@@ -128,7 +129,16 @@ export function IntelligencePage({ initialRepo }: Props) {
   const analyze = async (fullName: string, refresh = false) => {
     const parsed = parseRepoFullName(fullName);
     if (!parsed) {
-      setError("Enter a valid repository as owner/name (e.g. tiangolo/fastapi).");
+      const detected = detectRepositoryInput(fullName);
+      if (detected && detected.provider !== "github") {
+        setError(
+          `Deep analysis currently supports GitHub repositories only. ${detected.fullName} was detected on ${detected.provider}; open it from the Trending Radar “All platforms” search instead.`
+        );
+      } else {
+        setError(
+          "Enter a valid GitHub repository as owner/name or URL (e.g. tiangolo/fastapi or https://github.com/tiangolo/fastapi)."
+        );
+      }
       return;
     }
     setLoading(true);

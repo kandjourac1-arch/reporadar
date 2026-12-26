@@ -6,6 +6,8 @@ import {
   ChevronRight,
   ExternalLink,
   GitFork,
+  Globe2,
+  Link2,
   RefreshCw,
   RotateCcw,
   Search,
@@ -20,8 +22,9 @@ import type {
   DiscoveredRepository,
   DiscoveryProvider,
   RepositorySummary,
+  UnifiedSearchResponse,
 } from "../types";
-import { isSafeHttpUrl } from "../utils/format";
+import { detectRepositoryInput, isSafeHttpUrl } from "../utils/format";
 import { RepoCard } from "../components/RepoCard";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { PageHeader } from "../components/PageHeader";
@@ -32,22 +35,34 @@ interface Props {
   onSyncComplete?: (lastSyncedAt: string) => void;
 }
 
-type Scope = "tracked" | "github" | DiscoveryProvider;
+type Scope = "tracked" | "all" | "github" | DiscoveryProvider;
 
 const PLATFORMS: { value: Scope; label: string }[] = [
   { value: "tracked", label: "Tracked" },
+  { value: "all", label: "All platforms" },
   { value: "github", label: "GitHub" },
   { value: "gitlab", label: "GitLab" },
   { value: "bitbucket", label: "Bitbucket" },
   { value: "codeberg", label: "Codeberg" },
+  { value: "gitea", label: "Gitea" },
 ];
 
 const PLATFORM_NAMES: Record<Scope, string> = {
   tracked: "your local index",
+  all: "all platforms",
   github: "GitHub",
   gitlab: "GitLab",
   bitbucket: "Bitbucket",
   codeberg: "Codeberg",
+  gitea: "Gitea",
+};
+
+const PROVIDER_LABELS: Record<string, string> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  bitbucket: "Bitbucket",
+  codeberg: "Codeberg",
+  gitea: "Gitea",
 };
 
 function ExternalRepoCard({ repo }: { repo: DiscoveredRepository }) {
@@ -63,7 +78,9 @@ function ExternalRepoCard({ repo }: { repo: DiscoveredRepository }) {
               {repo.full_name.charAt(0).toUpperCase()}
             </span>
             <div className="min-w-0">
-              <span className="chip px-2 py-0.5 text-[10px] capitalize">{repo.provider}</span>
+              <span className="chip px-2 py-0.5 text-[10px]">
+                {PROVIDER_LABELS[repo.provider] ?? repo.provider}
+              </span>
               <h3 className="mt-1.5 break-words text-[15px] font-semibold leading-snug tracking-[-0.02em] text-ink">
                 {repo.full_name}
               </h3>
@@ -115,16 +132,22 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   const [search, setSearch] = useState("");
   const [searchScope, setSearchScope] = useState<Scope>("tracked");
   const [discovered, setDiscovered] = useState<DiscoveredRepository[]>([]);
+  const [unifiedInfo, setUnifiedInfo] = useState<UnifiedSearchResponse | null>(null);
   const [hasNext, setHasNext] = useState(false);
   const [stale, setStale] = useState(false);
   const [workspace, setWorkspace] = useState("");
-  const external = searchScope !== "tracked" && searchScope !== "github";
+  const isUnified = searchScope === "all";
+  const external =
+    searchScope !== "tracked" && searchScope !== "github" && searchScope !== "all";
+  const networkSearch = isUnified || external;
+  const filtersAvailable = searchScope === "tracked" || searchScope === "github";
+  const detectedInput = detectRepositoryInput(search);
   const [language, setLanguage] = useState("");
   const [category, setCategory] = useState("");
   const [minStars, setMinStars] = useState("0");
   const [minForks, setMinForks] = useState("0");
   const [periodFilter, setPeriodFilter] = useState<"" | "day" | "week" | "month">("");
-  const [sortBy, setSortBy] = useState<"stars" | "forks" | "viral" | "updated">("stars");
+  const [sortBy, setSortBy] = useState<"auto" | "stars" | "forks" | "viral" | "updated">("stars");
   const [syncPeriod, setSyncPeriod] = useState<"day" | "week" | "month">("week");
   const [availableLanguages, setAvailableLanguages] = useState<string[]>([]);
   const [availableCategories, setAvailableCategories] = useState<string[]>([]);
@@ -148,17 +171,48 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
     setLoading(true);
     try {
       setError(null);
+      setUnifiedInfo(null);
       const parsedStars = Math.max(0, Number.parseInt(minStars, 10) || 0);
       const parsedForks = Math.max(0, Number.parseInt(minForks, 10) || 0);
       const term = search.trim();
 
-      if (searchScope !== "tracked" && searchScope !== "github") {
+      if (isUnified) {
+        setDiscovered([]);
+        setItems([]);
+        setTotal(0);
+        setHasNext(false);
+        setStale(false);
+        if (term.length < 2) return;
+        const params = new URLSearchParams({
+          q: term,
+          page: String(targetPage),
+          page_size: "12",
+        });
+        if (workspace.trim()) params.set("workspace", workspace.trim());
+        const result = await api.searchAllRepositories(params);
+        setDiscovered(result.items);
+        setTotal(result.total);
+        setHasNext(result.has_next);
+        setStale(result.stale);
+        setUnifiedInfo(result);
+        return;
+      }
+
+      if (external) {
         setDiscovered([]);
         setItems([]);
         setTotal(0);
         setHasNext(false);
         setStale(false);
         if (term.length < 2 || (searchScope === "bitbucket" && !workspace.trim())) return;
+        // A repository link matching the selected platform is resolved directly.
+        if (detectedInput?.explicit && detectedInput.provider === searchScope) {
+          const resolved = await api.resolveRepository(term);
+          setDiscovered([resolved.repository]);
+          setTotal(1);
+          setStale(resolved.stale);
+          return;
+        }
         const params = new URLSearchParams({
           provider: searchScope,
           q: term,
@@ -197,12 +251,13 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         if (language.trim()) params.set("language", language.trim());
         if (parsedStars > 0) params.set("min_stars", String(parsedStars));
         if (parsedForks > 0) params.set("min_forks", String(parsedForks));
+        params.set("sort", sortBy === "viral" ? "auto" : sortBy);
         res = await api.searchRepositories(params);
       } else {
         const params = new URLSearchParams({
           page: String(targetPage),
           page_size: "12",
-          sort_by: sortBy,
+          sort_by: sortBy === "auto" ? "stars" : sortBy,
         });
         if (term) params.set("search", term);
         if (language.trim()) params.set("language", language.trim());
@@ -274,6 +329,15 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   };
 
   const handleApply = () => {
+    // A pasted URL, SSH remote or provider:owner/repo shorthand for another
+    // platform switches to the unified search, which resolves it directly.
+    if (
+      detectedInput?.explicit &&
+      searchScope !== "all" &&
+      !(searchScope === "github" && detectedInput.provider === "github")
+    ) {
+      setSearchScope("all");
+    }
     requestReload(1);
   };
 
@@ -307,13 +371,40 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   const currentPlatform = PLATFORM_NAMES[searchScope];
   const termLength = search.trim().length;
 
-  const headerDescription = external
-    ? "Discover projects beyond GitHub — GitLab, Bitbucket, and Codeberg, cached locally for later analysis."
+  const headerDescription = isUnified
+    ? "One search across GitHub, GitLab, Codeberg and Gitea — or paste any repository link to detect it directly."
+    : external
+    ? "Discover projects beyond GitHub — GitLab, Bitbucket, Codeberg, and Gitea, cached locally for later analysis."
     : searchScope === "github"
     ? "Search the entire GitHub universe by keyword, language, stars, and forks."
     : `${total.toLocaleString()} repositories in your local index. Filter, compare, and inspect what is moving.`;
 
   const renderEmpty = () => {
+    if (isUnified) {
+      if (termLength < 2) {
+        return (
+          <EmptyState
+            icon={Globe2}
+            title="Search every platform at once"
+            description="Type at least two characters to search GitHub, GitLab, Codeberg and Gitea together, or paste a GitLab, Bitbucket, Codeberg, Gitea or GitHub repository link to detect and open it directly."
+            tone="violet"
+          />
+        );
+      }
+      return (
+        <EmptyState
+          icon={SearchX}
+          title="No repositories found"
+          description={`Nothing across the searched platforms matched “${search.trim()}”. Try a broader keyword, a repository URL, or qualifiers like language:python or stars:>100.`}
+          action={
+            <button type="button" className="btn-secondary" onClick={clearSearch}>
+              Clear search
+            </button>
+          }
+        />
+      );
+    }
+
     if (external) {
       if (searchScope === "bitbucket" && !workspace.trim()) {
         return (
@@ -435,7 +526,9 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleApply()}
               placeholder={
-                external
+                isUnified
+                  ? "Search all platforms or paste a repository URL…"
+                  : external
                   ? `Search ${currentPlatform} repositories…`
                   : searchScope === "github"
                   ? "Search all repositories on GitHub…"
@@ -465,7 +558,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
               <Search className="h-4 w-4" strokeWidth={1.9} />
               Search
             </button>
-            {!external && (
+            {filtersAvailable && (
               <button
                 type="button"
                 onClick={() => setFiltersOpen((open) => !open)}
@@ -486,6 +579,39 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
           </div>
         </div>
 
+        {detectedInput && termLength >= 2 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent/[0.06] px-3.5 py-2.5 text-[12px] text-ink-secondary">
+            <Link2 className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.9} />
+            <span>
+              Detected{" "}
+              <strong className="font-semibold text-ink">
+                {PROVIDER_LABELS[detectedInput.provider] ?? detectedInput.provider}
+              </strong>{" "}
+              repository{" "}
+              <strong className="font-semibold text-ink">{detectedInput.fullName}</strong>
+              {detectedInput.explicit
+                ? searchScope === "all"
+                  ? " — press Enter or Search to open it directly."
+                  : " — press Enter or Search to open it on All platforms."
+                : searchScope === "all"
+                ? " — press Enter to open it on GitHub, or keep typing to search by keyword."
+                : ""}
+            </span>
+            {detectedInput.explicit && searchScope !== "all" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchScope("all");
+                  requestReload(1);
+                }}
+                className="ml-auto rounded-full border border-accent/35 bg-surface px-3 py-1 text-[11.5px] font-medium text-ink transition-colors hover:bg-accent hover:text-white"
+              >
+                Open on All platforms
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div
             className="segmented max-w-full overflow-x-auto"
@@ -499,6 +625,8 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
                 onClick={() => {
                   setPage(1);
                   setSearchScope(platform.value);
+                  if (platform.value === "github" && sortBy === "viral") setSortBy("auto");
+                  if (platform.value === "tracked" && sortBy === "auto") setSortBy("stars");
                 }}
                 className={`segmented-item ${searchScope === platform.value ? "is-active" : ""}`}
               >
@@ -507,7 +635,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
             ))}
           </div>
 
-          {!external && (
+          {filtersAvailable && (
             <div className="flex flex-wrap items-center gap-2.5">
               <span
                 id="trending-sort-label"
@@ -516,25 +644,27 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
                 Sort by
               </span>
               <div
-                className={`segmented max-w-full overflow-x-auto transition-opacity ${
-                  searchScope === "github" ? "pointer-events-none opacity-45" : ""
-                }`}
+                className="segmented max-w-full overflow-x-auto"
                 role="group"
                 aria-labelledby="trending-sort-label"
-                aria-disabled={searchScope === "github"}
               >
-                {(
-                  [
-                    ["stars", "Stars"],
-                    ["viral", "Viral"],
-                    ["forks", "Forks"],
-                    ["updated", "Updated"],
-                  ] as const
+                {(searchScope === "github"
+                  ? ([
+                      ["auto", "Best match"],
+                      ["stars", "Stars"],
+                      ["forks", "Forks"],
+                      ["updated", "Updated"],
+                    ] as const)
+                  : ([
+                      ["stars", "Stars"],
+                      ["viral", "Viral"],
+                      ["forks", "Forks"],
+                      ["updated", "Updated"],
+                    ] as const)
                 ).map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
-                    disabled={searchScope === "github"}
                     aria-pressed={sortBy === value}
                     onClick={() => {
                       setPage(1);
@@ -569,7 +699,28 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
           </div>
         )}
 
-        {!external && filtersOpen && (
+        {isUnified && (
+          <div className="flex flex-wrap items-center gap-3 border-t border-rule/60 pt-3.5">
+            <input
+              value={workspace}
+              onChange={(e) => setWorkspace(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleApply()}
+              placeholder="Bitbucket workspace (optional)"
+              aria-label="Bitbucket workspace for unified search"
+              className="input-field w-full sm:w-64"
+            />
+            <p className="text-[11.5px] leading-relaxed text-ink-muted">
+              Searches GitHub, GitLab, Codeberg and Gitea together. Add a Bitbucket workspace to
+              include Bitbucket. Qualifiers like{" "}
+              <code className="rounded bg-subtle/70 px-1 py-0.5 text-[11px]">language:python</code>,{" "}
+              <code className="rounded bg-subtle/70 px-1 py-0.5 text-[11px]">topic:ai</code> and{" "}
+              <code className="rounded bg-subtle/70 px-1 py-0.5 text-[11px]">stars:&gt;100</code>{" "}
+              work too.
+            </p>
+          </div>
+        )}
+
+        {filtersAvailable && filtersOpen && (
           <div className="animate-rise space-y-3 rounded-2xl border border-rule/60 bg-canvas/35 p-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
               <label className="block space-y-1.5">
@@ -664,7 +815,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
           </div>
         )}
 
-        {!external && activeFilterCount > 0 && (
+        {filtersAvailable && activeFilterCount > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[11px] font-medium text-ink-muted">Active</span>
             {language.trim() && (
@@ -740,7 +891,14 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
 
         {searchScope === "github" && termLength >= 2 && (
           <p className="text-[11.5px] leading-relaxed text-ink-muted">
-            GitHub results are ranked by stars and cached in your local index so you can inspect them later.
+            {sortBy === "auto"
+              ? "GitHub results use best-match relevance."
+              : "GitHub results are sorted by your selected order."}{" "}
+            They are cached in your local index so you can inspect them later. Qualifiers like{" "}
+            <code className="rounded bg-subtle/70 px-1 py-0.5 text-[11px]">language:python</code>,{" "}
+            <code className="rounded bg-subtle/70 px-1 py-0.5 text-[11px]">topic:ai</code> and{" "}
+            <code className="rounded bg-subtle/70 px-1 py-0.5 text-[11px]">stars:&gt;100</code>{" "}
+            are supported.
           </p>
         )}
       </div>
@@ -805,11 +963,33 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
 
       {loading ? (
         <CardGridSkeleton count={6} />
-      ) : external ? (
+      ) : networkSearch ? (
         <div className="space-y-4">
           {stale && (
             <div className="notice-warn">
-              Showing previously cached results — this platform is currently unavailable.
+              Showing previously cached results — a platform is currently unavailable.
+            </div>
+          )}
+          {isUnified && unifiedInfo?.message && (
+            <div
+              className={
+                Object.keys(unifiedInfo.errors || {}).length > 0
+                  ? "notice-warn"
+                  : "rounded-xl border border-rule/60 bg-canvas/35 px-3.5 py-2.5 text-[12px] leading-relaxed text-ink-secondary"
+              }
+              role="status"
+            >
+              {unifiedInfo.message}
+            </div>
+          )}
+          {isUnified && unifiedInfo && Object.keys(unifiedInfo.sources || {}).length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] font-medium text-ink-muted">Sources</span>
+              {Object.entries(unifiedInfo.sources).map(([provider, count]) => (
+                <span key={provider} className="chip px-2 py-0.5 text-[10.5px]">
+                  {PROVIDER_LABELS[provider] ?? provider}: {count}
+                </span>
+              ))}
             </div>
           )}
           {discovered.length === 0 ? (
@@ -837,7 +1017,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         </div>
       )}
 
-      {!loading && (external ? page > 1 || hasNext : total > 12) && (
+      {!loading && (networkSearch ? page > 1 || hasNext : total > 12) && (
         <div className="flex items-center justify-between gap-3 border-t border-rule/60 pt-6">
           <button
             type="button"
@@ -849,11 +1029,11 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
           </button>
           <span className="chip px-3 py-1.5 tabular-nums">
             Page {page}
-            {external ? "" : ` of ${totalPages}`}
+            {networkSearch ? "" : ` of ${totalPages}`}
           </span>
           <button
             type="button"
-            disabled={external ? !hasNext || page >= 100 : page >= totalPages}
+            disabled={networkSearch ? !hasNext || page >= 100 : page >= totalPages}
             onClick={() => setPage((p) => p + 1)}
             className="btn-secondary"
           >

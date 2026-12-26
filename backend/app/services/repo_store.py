@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from app.db import get_db
 from app.schemas import RepositorySummary, SyncLogEntry
+from app.services.search_query import parse_search_query, relevance_score
 from app.services.security import escape_like_pattern, sanitize_http_url
 from app.services.trend_detector import repo_matches_category
 from app.services.viral_score import compute_viral_score
@@ -241,6 +242,13 @@ def get_repositories_by_ids(repo_ids: list[int]) -> dict[int, RepositorySummary]
         return {r["id"]: _row_to_summary(r, snaps_map.get(r["id"], [])) for r in rows}
 
 
+def _repo_matches_topic(repo: RepositorySummary, topic: str) -> bool:
+    needle = topic.casefold()
+    if any(needle in str(t).casefold() for t in repo.topics):
+        return True
+    return needle in (repo.description or "").casefold()
+
+
 def query_repositories(
     search: str | None = None,
     language: str | None = None,
@@ -252,18 +260,45 @@ def query_repositories(
     page: int = 1,
     page_size: int = 20,
 ) -> tuple[list[RepositorySummary], int]:
-    clauses = ["stars >= ?", "forks >= ?"]
-    params: list = [max(0, min_stars), max(0, min_forks)]
+    parsed = parse_search_query(search) if search and search.strip() else None
+    text_terms = list(parsed.terms) if parsed else []
+    text_query = " ".join(text_terms)
 
-    if language and language.strip():
+    effective_language = language.strip() if language and language.strip() else None
+    effective_min_stars = max(0, min_stars)
+    effective_min_forks = max(0, min_forks)
+    topics_filter: list[str] = []
+    owner_filter: str | None = None
+    if parsed:
+        if parsed.language:
+            effective_language = parsed.language
+        if parsed.min_stars is not None:
+            effective_min_stars = max(effective_min_stars, parsed.min_stars)
+        if parsed.min_forks is not None:
+            effective_min_forks = max(effective_min_forks, parsed.min_forks)
+        topics_filter = list(parsed.topics)
+        owner_filter = parsed.owner
+
+    clauses = ["stars >= ?", "forks >= ?"]
+    params: list = [effective_min_stars, effective_min_forks]
+
+    if effective_language:
         clauses.append("LOWER(language) = LOWER(?)")
-        params.append(language.strip())
-    if search and search.strip():
+        params.append(effective_language)
+    if owner_filter:
+        clauses.append("LOWER(owner) = LOWER(?)")
+        params.append(owner_filter)
+    for term in text_terms:
+        # Every free-text token must match at least one searchable field.
+        like = f"%{escape_like_pattern(term[:120])}%"
         clauses.append(
-            "(LOWER(full_name) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(topics, '')) LIKE LOWER(?) ESCAPE '\\')"
+            "(LOWER(full_name) LIKE LOWER(?) ESCAPE '\\' "
+            "OR LOWER(COALESCE(description, '')) LIKE LOWER(?) ESCAPE '\\' "
+            "OR LOWER(COALESCE(topics, '')) LIKE LOWER(?) ESCAPE '\\' "
+            "OR LOWER(COALESCE(language, '')) LIKE LOWER(?) ESCAPE '\\' "
+            "OR LOWER(owner) LIKE LOWER(?) ESCAPE '\\')"
         )
-        like = f"%{escape_like_pattern(search.strip()[:120])}%"
-        params.extend([like, like, like])
+        params.extend([like, like, like, like, like])
     if period in ("day", "week", "month"):
         days = {"day": 1, "week": 7, "month": 30}[period]
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
@@ -272,14 +307,20 @@ def query_repositories(
 
     where_sql = " AND ".join(clauses)
     order_col = (
-        "stars DESC, id DESC"
-        if sort_by == "stars"
-        else "forks DESC, id DESC"
+        "forks DESC, id DESC"
         if sort_by == "forks"
         else "COALESCE(pushed_at, updated_at, '') DESC, id DESC"
+        if sort_by == "updated"
+        else "stars DESC, id DESC"
     )
 
-    needs_python_sort_or_filter = sort_by == "viral" or bool(category and category.strip())
+    has_text_search = bool(text_terms)
+    needs_python_sort_or_filter = (
+        sort_by == "viral"
+        or bool(category and category.strip())
+        or has_text_search
+        or bool(topics_filter)
+    )
 
     with get_db() as conn:
         if not needs_python_sort_or_filter:
@@ -295,9 +336,9 @@ def query_repositories(
             items = [_row_to_summary(r, snaps_map.get(r["id"], [])) for r in rows]
             return items, int(total)
 
-        # Accurate global sort/filter for viral score or trend category (single batched snapshot query)
+        # Accurate global sort/filter for text relevance, viral score, topics or trend category
         rows = conn.execute(
-            f"SELECT * FROM repositories WHERE {where_sql} ORDER BY {order_col}", params
+            f"SELECT * FROM repositories WHERE {where_sql} ORDER BY stars DESC, id DESC", params
         ).fetchall()
         snaps_map = _batch_snapshots(conn, [r["id"] for r in rows])
         all_items = [_row_to_summary(r, snaps_map.get(r["id"], [])) for r in rows]
@@ -305,10 +346,47 @@ def query_repositories(
     if category and category.strip():
         all_items = [r for r in all_items if repo_matches_category(r, category)]
 
-    if sort_by == "viral":
+    if topics_filter:
+        all_items = [
+            repo
+            for repo in all_items
+            if all(_repo_matches_topic(repo, topic) for topic in topics_filter)
+        ]
+
+    def secondary_metric(repo: RepositorySummary) -> float | str:
+        if sort_by == "viral":
+            return repo.viral_score.total_score if repo.viral_score else 0.0
+        if sort_by == "forks":
+            return repo.forks
+        if sort_by == "updated":
+            return repo.pushed_at or repo.updated_at or ""
+        return repo.stars
+
+    if has_text_search:
+        # Relevance dominates, then the requested sort acts as a tie-breaker.
+        decorated = [
+            (
+                relevance_score(
+                    text_query,
+                    repo.full_name,
+                    repo.description,
+                    repo.topics,
+                    repo.language,
+                    repo.stars,
+                ),
+                repo,
+            )
+            for repo in all_items
+        ]
+        decorated.sort(key=lambda pair: (pair[0], secondary_metric(pair[1])), reverse=True)
+        all_items = [repo for _, repo in decorated]
+    elif sort_by == "viral":
+        all_items.sort(key=lambda x: (secondary_metric(x), x.stars), reverse=True)
+    elif sort_by == "forks":
+        all_items.sort(key=lambda x: (x.forks, x.stars), reverse=True)
+    elif sort_by == "updated":
         all_items.sort(
-            key=lambda x: (x.viral_score.total_score if x.viral_score else 0.0, x.stars),
-            reverse=True,
+            key=lambda x: (x.pushed_at or x.updated_at or "", x.stars), reverse=True
         )
 
     total = len(all_items)

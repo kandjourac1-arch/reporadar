@@ -69,10 +69,11 @@ export interface RepositorySearchResponse {
   message: string | null;
 }
 
-export type DiscoveryProvider = "gitlab" | "bitbucket" | "codeberg";
+export type DiscoveryProvider = "gitlab" | "bitbucket" | "codeberg" | "gitea";
+export type PlatformProvider = "github" | DiscoveryProvider;
 
 export interface DiscoveredRepository {
-  provider: DiscoveryProvider;
+  provider: PlatformProvider;
   external_id: string;
   full_name: string;
   description: string | null;
@@ -88,6 +89,39 @@ export interface DiscoveryResponse {
   has_next: boolean;
   cached_at: string;
   stale: boolean;
+}
+
+export interface RepositoryReference {
+  provider: PlatformProvider;
+  full_name: string;
+  url: string;
+  explicit: boolean;
+}
+
+export interface DetectionResponse {
+  detected: boolean;
+  reference: RepositoryReference | null;
+}
+
+export interface ResolvedRepository {
+  reference: RepositoryReference;
+  repository: DiscoveredRepository;
+  cached_at: string;
+  stale: boolean;
+}
+
+export interface UnifiedSearchResponse {
+  items: DiscoveredRepository[];
+  total: number;
+  page: number;
+  page_size: number;
+  has_next: boolean;
+  cached_at: string;
+  stale: boolean;
+  detected: RepositoryReference | null;
+  sources: Record<string, number>;
+  errors: Record<string, string>;
+  message: string | null;
 }
 
 export interface SyncResponse {

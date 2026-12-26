@@ -4,7 +4,20 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.schemas import RepositorySearchResponse, UserProfile
 from app.services.auth import get_current_user
-from app.services.discovery import DiscoveryError, DiscoveryProvider, DiscoveryResponse, discover
+from app.services.discovery import (
+    PROVIDER_LABELS,
+    DetectionResponse,
+    DiscoveryError,
+    DiscoveryNotFound,
+    DiscoveryProvider,
+    DiscoveryResponse,
+    ResolvedRepository,
+    UnifiedSearchResponse,
+    detect_repository_reference,
+    discover,
+    resolve_repository,
+    search_all,
+)
 from app.services.github_client import GitHubAPIError, GitHubClient
 from app.services.repo_store import (
     get_repositories_by_ids,
@@ -22,6 +35,8 @@ async def discover_repositories(
     page: int = Query(default=1, ge=1, le=100),
     page_size: int = Query(default=12, ge=1, le=50),
     workspace: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,100}$"),
+    language: str | None = Query(default=None, max_length=60),
+    min_stars: int = Query(default=0, ge=0, le=10_000_000),
     _: UserProfile = Depends(get_current_user),
 ) -> DiscoveryResponse:
     query = " ".join(q.split())
@@ -30,18 +45,89 @@ async def discover_repositories(
     if provider == "bitbucket" and not workspace:
         raise HTTPException(status_code=422, detail="Enter a Bitbucket workspace.")
     try:
-        return await discover(provider, query, page, page_size, workspace if provider == "bitbucket" else None)
+        return await discover(
+            provider,
+            query,
+            page,
+            page_size,
+            workspace if provider == "bitbucket" else None,
+            language=language,
+            min_stars=min_stars,
+        )
+    except DiscoveryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/detect", response_model=DetectionResponse)
+def detect_repository(
+    q: str = Query(..., min_length=2, max_length=500),
+    _: UserProfile = Depends(get_current_user),
+) -> DetectionResponse:
+    """Detect a repository URL/identifier from GitHub or another platform."""
+    reference = detect_repository_reference(q)
+    return DetectionResponse(detected=reference is not None, reference=reference)
+
+
+@router.get("/resolve", response_model=ResolvedRepository)
+async def resolve_detected_repository(
+    q: str = Query(..., min_length=2, max_length=500),
+    _: UserProfile = Depends(get_current_user),
+) -> ResolvedRepository:
+    """Resolve a repository URL/identifier into live metadata from its platform."""
+    reference = detect_repository_reference(q)
+    if reference is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "No repository link detected. Paste a GitHub, GitLab, Bitbucket, "
+                "Codeberg or Gitea URL, or use provider:owner/repo."
+            ),
+        )
+    try:
+        return await resolve_repository(reference)
+    except DiscoveryNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DiscoveryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/search-all", response_model=UnifiedSearchResponse)
+async def search_all_repositories(
+    q: str = Query(..., min_length=2, max_length=300),
+    page: int = Query(default=1, ge=1, le=100),
+    page_size: int = Query(default=12, ge=1, le=50),
+    workspace: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,100}$"),
+    language: str | None = Query(default=None, max_length=60),
+    min_stars: int = Query(default=0, ge=0, le=10_000_000),
+    _: UserProfile = Depends(get_current_user),
+) -> UnifiedSearchResponse:
+    """Search every supported platform at once, or resolve a pasted repository link."""
+    query = " ".join(q.split())
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Enter at least two characters to search.")
+    try:
+        return await search_all(
+            query,
+            page=page,
+            page_size=page_size,
+            workspace=workspace,
+            language=language,
+            min_stars=min_stars,
+        )
+    except DiscoveryNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except DiscoveryError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/search", response_model=RepositorySearchResponse)
 async def search_repositories(
-    q: str = Query(..., min_length=2, max_length=120),
+    q: str = Query(..., min_length=2, max_length=500),
     source: str = Query(default="all", pattern="^(all|tracked)$"),
     language: str | None = Query(default=None, max_length=60),
     min_stars: int = Query(default=0, ge=0, le=10_000_000),
     min_forks: int = Query(default=0, ge=0, le=10_000_000),
+    sort: str = Query(default="auto", pattern="^(auto|best|stars|forks|updated)$"),
     page: int = Query(default=1, ge=1, le=100),
     page_size: int = Query(default=10, ge=1, le=25),
     _: UserProfile = Depends(get_current_user),
@@ -50,6 +136,21 @@ async def search_repositories(
     clean_query = " ".join(q.strip().split())
     if not clean_query:
         raise HTTPException(status_code=422, detail="Search query cannot be empty.")
+
+    # Detect pasted links: GitHub URLs become exact owner/name lookups, while
+    # links from other platforms are redirected to the cross-platform search.
+    reference = detect_repository_reference(clean_query)
+    if reference is not None:
+        if reference.provider != "github":
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Detected a {PROVIDER_LABELS[reference.provider]} repository "
+                    f"({reference.full_name}). Use the All platforms search to open "
+                    "repositories outside GitHub."
+                ),
+            )
+        clean_query = reference.full_name
 
     if source == "tracked":
         items, total = query_repositories(
@@ -79,6 +180,7 @@ async def search_repositories(
                 language=language,
                 min_stars=min_stars,
                 min_forks=min_forks,
+                sort=sort,
             )
         for raw in raw_items:
             if isinstance(raw, dict) and raw.get("id") and raw.get("full_name"):

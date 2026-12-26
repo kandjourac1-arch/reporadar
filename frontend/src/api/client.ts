@@ -4,6 +4,7 @@ import type {
   BillingOverview,
   CollectionView,
   DashboardStats,
+  DetectionResponse,
   DiscoveryResponse,
   DigestGenerateRequest,
   DigestResponse,
@@ -11,6 +12,7 @@ import type {
   IntelligenceReport,
   OllamaCheckResult,
   RepositorySearchResponse,
+  ResolvedRepository,
   SavedAnalysisSummary,
   SavedDigestSummary,
   SettingsStatus,
@@ -20,6 +22,7 @@ import type {
   SyncResponse,
   TrendItem,
   TrendingResponse,
+  UnifiedSearchResponse,
   UserProfile,
 } from "../types";
 
@@ -129,6 +132,12 @@ export const api = {
     request<RepositorySearchResponse>(`/api/repositories/search?${params.toString()}`),
   discoverRepositories: (params: URLSearchParams) =>
     request<DiscoveryResponse>(`/api/repositories/discover?${params.toString()}`),
+  detectRepository: (q: string) =>
+    request<DetectionResponse>(`/api/repositories/detect?q=${encodeURIComponent(q)}`),
+  resolveRepository: (q: string) =>
+    request<ResolvedRepository>(`/api/repositories/resolve?q=${encodeURIComponent(q)}`),
+  searchAllRepositories: (params: URLSearchParams) =>
+    request<UnifiedSearchResponse>(`/api/repositories/search-all?${params.toString()}`),
   getRepoSnapshots: (repoId: number) =>
     request<SnapshotPoint[]>(`/api/trending/${repoId}/snapshots`),
   syncTrending: (payload: {

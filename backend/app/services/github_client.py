@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 import httpx
 from app.config import settings
+from app.services.search_query import parse_search_query
 from app.services.security import validate_service_url
 
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -178,39 +179,62 @@ class GitHubClient:
         language: str | None = None,
         min_stars: int = 0,
         min_forks: int = 0,
+        sort: str = "auto",
     ) -> tuple[list[dict], int, dict]:
-        """Search GitHub repositories by name, description, topic, or exact owner/name."""
-        clean_query = " ".join(_SEARCH_CONTROL_RE.sub(" ", query).split())[:120]
-        if not clean_query:
+        """Search GitHub repositories by name, description, topic, or exact owner/name.
+
+        Free-text queries may include `language:`, `topic:`, `owner:`/`user:`,
+        `stars:` and `forks:` qualifiers. `sort="auto"` uses GitHub's best-match
+        ranking for keyword searches and stars for direct repository lookups.
+        """
+        parsed = parse_search_query(query)
+        if not parsed.has_constraints and not (language and language.strip()):
             return [], 0, {}
 
-        # Treat owner/name as an exact repository lookup. Other terms search the
+        parts: list[str] = []
+        # Treat a bare owner/name as an exact repository lookup. Other terms search the
         # fields users generally mean when they ask for a project.
-        if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", clean_query):
-            github_query = f"repo:{clean_query}"
-        else:
-            github_query = f"{clean_query} in:name,description,topics"
+        if parsed.exact_repo:
+            parts.append(f"repo:{parsed.exact_repo}")
+        elif parsed.terms:
+            clean_terms = " ".join(parsed.github_terms or parsed.terms)[:160]
+            parts.append(f"{clean_terms} in:name,description,topics")
 
-        if min_stars > 0:
-            github_query += f" stars:>={max(0, min_stars)}"
-        if min_forks > 0:
-            github_query += f" forks:>={max(0, min_forks)}"
+        parts.extend(parsed.github_qualifiers)
 
+        has_stars_qualifier = any(q.startswith("stars:") for q in parsed.github_qualifiers)
+        has_forks_qualifier = any(q.startswith("forks:") for q in parsed.github_qualifiers)
+        if min_stars > 0 and not has_stars_qualifier:
+            parts.append(f"stars:>={max(0, min_stars)}")
+        if min_forks > 0 and not has_forks_qualifier:
+            parts.append(f"forks:>={max(0, min_forks)}")
+
+        clean_language = ""
         if language and language.strip():
             clean_language = " ".join(_SEARCH_CONTROL_RE.sub(" ", language).split())[:60]
-            if clean_language:
-                github_query += f' language:"{clean_language}"'
+        elif parsed.language:
+            clean_language = parsed.language
+        if clean_language:
+            parts.append(f'language:"{clean_language}"')
 
-        data, meta = await self._get_json(
-            "/search/repositories",
-            params={
-                "q": github_query,
-                "sort": "stars",
-                "order": "desc",
-                "page": max(1, page),
-                "per_page": max(1, min(per_page, 50)),
-            },
-        )
+        github_query = " ".join(part for part in parts if part).strip()
+        if not github_query:
+            return [], 0, {}
+
+        params: dict = {
+            "q": github_query,
+            "page": max(1, page),
+            "per_page": max(1, min(per_page, 50)),
+        }
+        normalized_sort = (sort or "auto").lower()
+        if normalized_sort in ("stars", "forks", "updated"):
+            params["sort"] = normalized_sort
+            params["order"] = "desc"
+        elif normalized_sort == "auto" and (parsed.exact_repo or not parsed.terms):
+            params["sort"] = "stars"
+            params["order"] = "desc"
+
+        data, meta = await self._get_json("/search/repositories", params=params)
         if not isinstance(data, dict):
             return [], 0, meta
         items = data.get("items", [])
