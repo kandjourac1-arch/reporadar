@@ -1,10 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <title>REPORADAR — GitHub Trend Index</title>
+    <meta name="theme-color" content="#050507" />
+    <meta
+      name="description"
+      content="Reporadar — a calm, local-first workspace to discover open-source momentum, analyze repositories, and draft trend reports."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Reporadar — Open-source trend intelligence</title>
+    <script>
+      // Apply the saved appearance before first paint to avoid a theme flash.
+      try {
+        var saved = localStorage.getItem("reporadar-theme");
+        if (saved === "paper") document.documentElement.classList.remove("dark");
+      } catch (e) {}
+    </script>
   </head>
   <body class="bg-canvas text-ink font-sans antialiased">
     <div id="root"></div>

@@ -1,15 +1,110 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import {
+  BookmarkPlus,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  GitFork,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SearchX,
+  SlidersHorizontal,
+  Star,
+  X,
+} from "lucide-react";
 import { api } from "../api/client";
-import type { CollectionView, RepositorySummary, DiscoveryProvider, DiscoveredRepository } from "../types";
+import type {
+  CollectionView,
+  DiscoveredRepository,
+  DiscoveryProvider,
+  RepositorySummary,
+} from "../types";
 import { isSafeHttpUrl } from "../utils/format";
 import { RepoCard } from "../components/RepoCard";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { PageHeader } from "../components/PageHeader";
+import { CardGridSkeleton, EmptyState } from "../components/ui";
 
 interface Props {
   onInspectRepo: (fullName: string) => void;
   onSyncComplete?: (lastSyncedAt: string) => void;
+}
+
+type Scope = "tracked" | "github" | DiscoveryProvider;
+
+const PLATFORMS: { value: Scope; label: string }[] = [
+  { value: "tracked", label: "Tracked" },
+  { value: "github", label: "GitHub" },
+  { value: "gitlab", label: "GitLab" },
+  { value: "bitbucket", label: "Bitbucket" },
+  { value: "codeberg", label: "Codeberg" },
+];
+
+const PLATFORM_NAMES: Record<Scope, string> = {
+  tracked: "your local index",
+  github: "GitHub",
+  gitlab: "GitLab",
+  bitbucket: "Bitbucket",
+  codeberg: "Codeberg",
+};
+
+function ExternalRepoCard({ repo }: { repo: DiscoveredRepository }) {
+  return (
+    <article className="panel panel-hover group flex min-h-[230px] flex-col justify-between gap-4 p-5">
+      <div className="space-y-3.5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-[14px] border border-rule/70 bg-subtle/60 text-[16px] font-semibold text-ink"
+              aria-hidden="true"
+            >
+              {repo.full_name.charAt(0).toUpperCase()}
+            </span>
+            <div className="min-w-0">
+              <span className="chip px-2 py-0.5 text-[10px] capitalize">{repo.provider}</span>
+              <h3 className="mt-1.5 break-words text-[15px] font-semibold leading-snug tracking-[-0.02em] text-ink">
+                {repo.full_name}
+              </h3>
+            </div>
+          </div>
+        </div>
+        <p className="line-clamp-3 text-[13px] leading-relaxed text-ink-secondary">
+          {repo.description || "No description provided."}
+        </p>
+      </div>
+
+      <div className="space-y-3 border-t border-rule/60 pt-4">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11.5px] text-ink-secondary">
+          {repo.language && <span className="chip px-2 py-0.5 text-[10.5px]">{repo.language}</span>}
+          {repo.stars !== null && (
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <Star className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.8} />
+              {repo.stars.toLocaleString()}
+            </span>
+          )}
+          {repo.forks !== null && (
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <GitFork className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.8} />
+              {repo.forks.toLocaleString()}
+            </span>
+          )}
+        </div>
+        {isSafeHttpUrl(repo.url) && (
+          <a
+            href={repo.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="inline-flex items-center gap-1.5 rounded-full border border-rule/70 bg-subtle/50 px-3 py-1.5 text-[12px] font-medium text-ink transition-all duration-200 hover:border-accent/40 hover:bg-accent hover:text-white"
+          >
+            Open repository
+            <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
+          </a>
+        )}
+      </div>
+    </article>
+  );
 }
 
 export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
@@ -18,7 +113,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
-  const [searchScope, setSearchScope] = useState<"tracked" | "github" | DiscoveryProvider>("tracked");
+  const [searchScope, setSearchScope] = useState<Scope>("tracked");
   const [discovered, setDiscovered] = useState<DiscoveredRepository[]>([]);
   const [hasNext, setHasNext] = useState(false);
   const [stale, setStale] = useState(false);
@@ -37,10 +132,17 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   const [saveTarget, setSaveTarget] = useState<RepositorySummary | null>(null);
   const [selectedCollectionId, setSelectedCollectionId] = useState<number | "">("");
   const [saveNotes, setSaveNotes] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const requestReload = (targetPage = 1) => {
+    setPage(targetPage);
+    setReloadTick((tick) => tick + 1);
+  };
 
   const load = async (targetPage = page) => {
     setLoading(true);
@@ -48,6 +150,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       setError(null);
       const parsedStars = Math.max(0, Number.parseInt(minStars, 10) || 0);
       const parsedForks = Math.max(0, Number.parseInt(minForks, 10) || 0);
+      const term = search.trim();
 
       if (searchScope !== "tracked" && searchScope !== "github") {
         setDiscovered([]);
@@ -55,8 +158,13 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         setTotal(0);
         setHasNext(false);
         setStale(false);
-        if (search.trim().length < 2 || (searchScope === "bitbucket" && !workspace.trim())) return;
-        const params = new URLSearchParams({ provider: searchScope, q: search.trim(), page: String(targetPage), page_size: "12" });
+        if (term.length < 2 || (searchScope === "bitbucket" && !workspace.trim())) return;
+        const params = new URLSearchParams({
+          provider: searchScope,
+          q: term,
+          page: String(targetPage),
+          page_size: "12",
+        });
         if (searchScope === "bitbucket") params.set("workspace", workspace.trim());
         const result = await api.discoverRepositories(params);
         setDiscovered(result.items);
@@ -65,10 +173,23 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         return;
       }
 
+      if (searchScope === "tracked") {
+        setDiscovered([]);
+        setHasNext(false);
+        setStale(false);
+      }
+
+      if (searchScope === "github" && term.length < 2) {
+        setItems([]);
+        setTotal(0);
+        setTotalPages(1);
+        return;
+      }
+
       let res;
-      if (searchScope === "github" && search.trim()) {
+      if (searchScope === "github") {
         const params = new URLSearchParams({
-          q: search.trim(),
+          q: term,
           source: "all",
           page: String(targetPage),
           page_size: "12",
@@ -83,7 +204,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
           page_size: "12",
           sort_by: sortBy,
         });
-        if (search.trim()) params.set("search", search.trim());
+        if (term) params.set("search", term);
         if (language.trim()) params.set("language", language.trim());
         if (category.trim()) params.set("category", category.trim());
         if (periodFilter) params.set("period", periodFilter);
@@ -105,7 +226,9 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
 
   useEffect(() => {
     void load(page);
-  }, [page, sortBy, searchScope]);
+    // Filters are applied explicitly through requestReload().
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, sortBy, searchScope, reloadTick]);
 
   useEffect(() => {
     api
@@ -117,7 +240,16 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         }
       })
       .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const activeFilterCount = [
+    language.trim().length > 0,
+    category.trim().length > 0,
+    periodFilter !== "",
+    (Number.parseInt(minStars, 10) || 0) > 0,
+    (Number.parseInt(minForks, 10) || 0) > 0,
+  ].filter(Boolean).length;
 
   const handleSync = async () => {
     setSyncing(true);
@@ -133,8 +265,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       });
       setNotice(res.message);
       onSyncComplete?.(res.last_synced_at);
-      setPage(1);
-      await load(1);
+      requestReload(1);
     } catch (e) {
       setError(e instanceof Error ? e.message : "GitHub sync failed");
     } finally {
@@ -143,8 +274,21 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   };
 
   const handleApply = () => {
-    setPage(1);
-    void load(1);
+    requestReload(1);
+  };
+
+  const handleResetFilters = () => {
+    setLanguage("");
+    setCategory("");
+    setPeriodFilter("");
+    setMinStars("0");
+    setMinForks("0");
+    requestReload(1);
+  };
+
+  const clearSearch = () => {
+    setSearch("");
+    requestReload(1);
   };
 
   const handleConfirmSave = async () => {
@@ -152,12 +296,94 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
     try {
       setError(null);
       await api.addToCollection(Number(selectedCollectionId), saveTarget.id, saveNotes);
-      setNotice(`Saved ${saveTarget.full_name} to collection.`);
+      setNotice(`Saved ${saveTarget.full_name} to ${collections.find((c) => c.id === selectedCollectionId)?.name ?? "collection"}.`);
       setSaveTarget(null);
       setSaveNotes("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to save repository");
     }
+  };
+
+  const currentPlatform = PLATFORM_NAMES[searchScope];
+  const termLength = search.trim().length;
+
+  const headerDescription = external
+    ? "Discover projects beyond GitHub — GitLab, Bitbucket, and Codeberg, cached locally for later analysis."
+    : searchScope === "github"
+    ? "Search the entire GitHub universe by keyword, language, stars, and forks."
+    : `${total.toLocaleString()} repositories in your local index. Filter, compare, and inspect what is moving.`;
+
+  const renderEmpty = () => {
+    if (external) {
+      if (searchScope === "bitbucket" && !workspace.trim()) {
+        return (
+          <EmptyState
+            icon={Search}
+            title="Add a Bitbucket workspace"
+            description="Enter a workspace ID above, then search to discover repositories in that workspace."
+          />
+        );
+      }
+      if (termLength < 2) {
+        return (
+          <EmptyState
+            icon={Search}
+            title={`Search ${currentPlatform}`}
+            description={`Type at least two characters to discover repositories on ${currentPlatform}.`}
+          />
+        );
+      }
+      return (
+        <EmptyState
+          icon={SearchX}
+          title="No repositories found"
+          description={`Nothing on ${currentPlatform} matched “${search.trim()}”. Try a broader keyword or another platform.`}
+          action={
+            <button type="button" className="btn-secondary" onClick={clearSearch}>
+              Clear search
+            </button>
+          }
+        />
+      );
+    }
+
+    if (searchScope === "github" && termLength < 2) {
+      return (
+        <EmptyState
+          icon={Search}
+          title="Search all of GitHub"
+          description="Type at least two characters, then press Enter or hit Search. Results can be inspected and cached locally."
+          tone="violet"
+        />
+      );
+    }
+
+    return (
+      <EmptyState
+        icon={SearchX}
+        title="No repositories match your filters"
+        description="Try a broader search, raise the limits, or sync fresh repositories from GitHub."
+        action={
+          activeFilterCount > 0 || search.trim() ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                clearSearch();
+                handleResetFilters();
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} /> Reset search & filters
+            </button>
+          ) : (
+            <button type="button" className="btn-primary" onClick={() => void handleSync()} disabled={syncing}>
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} strokeWidth={1.9} />
+              {syncing ? "Syncing…" : "Sync GitHub"}
+            </button>
+          )
+        }
+      />
+    );
   };
 
   return (
@@ -166,33 +392,22 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         index="02"
         section="Overview"
         title="Trending Radar"
-        description={
-          <span className="font-mono text-xs text-ink-muted tabular-nums">
-            {external ? `${discovered.length} results on this page` : `${total} repositories matching ${searchScope === "github" && search.trim() ? "GitHub search" : "local filters"}`}
-          </span>
-        }
+        description={headerDescription}
         actions={
           <>
             <select
               value={syncPeriod}
               onChange={(e) => setSyncPeriod(e.target.value as "day" | "week" | "month")}
-              className="input-field py-2 text-xs font-mono"
+              className="input-field min-h-[40px] w-auto py-2 text-xs font-medium"
               title="GitHub sync timeframe"
+              aria-label="GitHub sync timeframe"
             >
               <option value="day">Sync: Today</option>
               <option value="week">Sync: This Week</option>
               <option value="month">Sync: This Month</option>
             </select>
-            <button
-              type="button"
-              onClick={() => void handleSync()}
-              disabled={syncing}
-              className="btn-primary"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`}
-                strokeWidth={1.5}
-              />
+            <button type="button" onClick={() => void handleSync()} disabled={syncing} className="btn-primary">
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} strokeWidth={1.9} />
               {syncing ? "Syncing…" : "Sync GitHub"}
             </button>
           </>
@@ -200,154 +415,372 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       />
 
       {error && <ErrorBanner message={error} onRetry={() => void load(page)} />}
-      {notice && <div className="notice-ok">{notice}</div>}
+      {notice && (
+        <div className="notice-ok" role="status">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" strokeWidth={1.9} />
+          <span>{notice}</span>
+        </div>
+      )}
 
-      <div className="panel p-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[200px]">
+      {/* Search & filter surface */}
+      <div className="panel space-y-4 p-4 sm:p-5">
+        <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center">
+          <div className="relative min-w-0 flex-1">
             <Search
-              className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-2.5"
-              strokeWidth={1.5}
+              className="pointer-events-none absolute left-4 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-ink-muted"
+              strokeWidth={1.8}
             />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleApply()}
-              placeholder="Search name, description, or topic…"
-              className="input-field w-full pl-9"
+              placeholder={
+                external
+                  ? `Search ${currentPlatform} repositories…`
+                  : searchScope === "github"
+                  ? "Search all repositories on GitHub…"
+                  : "Search name, description, or topic…"
+              }
+              aria-label="Search repositories"
+              className="input-field h-12 w-full rounded-[15px] pl-11 pr-10 text-[14px]"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full text-ink-muted transition-colors hover:bg-subtle/70 hover:text-ink"
+              >
+                <X className="h-4 w-4" strokeWidth={1.9} />
+              </button>
+            )}
           </div>
-          <select aria-label="Search platform" className="input-field" value={searchScope}
-            onChange={(e) => { setPage(1); setSearchScope(e.target.value as typeof searchScope); }}>
-            <option value="tracked">Tracked locally</option>
-            <option value="github">GitHub</option>
-            <option value="gitlab">GitLab</option>
-            <option value="bitbucket">Bitbucket</option>
-            <option value="codeberg">Codeberg</option>
-          </select>
-          {!external && <>
-          <input
-            value={language}
-            list="reporadar-languages"
-            onChange={(e) => setLanguage(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleApply()}
-            placeholder="Language (e.g. Python)"
-            className="input-field w-44"
-          />
-          <datalist id="reporadar-languages">
-            {availableLanguages.map((lang) => (
-              <option key={lang} value={lang} />
-            ))}
-          </datalist>
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="input-field"
-          >
-            <option value="">All Categories</option>
-            {availableCategories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-          </>}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleApply}
+              disabled={loading}
+              className="btn-primary h-12 flex-1 rounded-[15px] px-5 text-[13.5px] xl:flex-none"
+            >
+              <Search className="h-4 w-4" strokeWidth={1.9} />
+              Search
+            </button>
+            {!external && (
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((open) => !open)}
+                aria-expanded={filtersOpen}
+                className={`btn-secondary h-12 rounded-[15px] px-4 ${
+                  filtersOpen ? "border-accent/40 text-ink" : ""
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4" strokeWidth={1.8} />
+                Filters
+                {activeFilterCount > 0 && (
+                  <span className="grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
-        {!external && (
-        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-rule">
-          <select
-            value={periodFilter}
-            onChange={(e) => setPeriodFilter(e.target.value as "" | "day" | "week" | "month")}
-            className="input-field text-xs"
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            className="segmented max-w-full overflow-x-auto"
+            role="group"
+            aria-label="Search source"
           >
-            <option value="">Activity: Any time</option>
-            <option value="day">Active: Today</option>
-            <option value="week">Active: This week</option>
-            <option value="month">Active: This month</option>
-          </select>
-          <input
-            type="number"
-            min={0}
-            value={minStars}
-            onChange={(e) => setMinStars(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleApply()}
-            placeholder="Min stars"
-            className="input-field text-xs w-28 font-mono tabular-nums"
-            title="Minimum stars"
-          />
-          <input
-            type="number"
-            min={0}
-            value={minForks}
-            onChange={(e) => setMinForks(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleApply()}
-            placeholder="Min forks"
-            className="input-field text-xs w-28 font-mono tabular-nums"
-            title="Minimum forks"
-          />
-          <select
-            value={sortBy}
-            onChange={(e) => {
-              setPage(1);
-              setSortBy(e.target.value as "stars" | "forks" | "viral" | "updated");
-            }}
-            className="input-field text-xs"
-          >
-            <option value="stars">Sort: Stars</option>
-            <option value="viral">Sort: Viral Score</option>
-            <option value="forks">Sort: Forks</option>
-            <option value="updated">Sort: Recently Pushed</option>
-          </select>
-          <button
-            type="button"
-            onClick={handleApply}
-            className="btn-secondary ml-auto"
-          >
-            Apply Filters
-          </button>
-        </div>
-        )}
-        {external && <div className="flex items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            {searchScope === "bitbucket" && <input value={workspace} onChange={(e) => setWorkspace(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleApply()} placeholder="Bitbucket workspace ID" className="input-field" />}
-            <p className="font-mono text-[10px] text-ink-muted">Enter at least two characters to search.{searchScope === "bitbucket" ? " Bitbucket searches within the specified workspace." : ""}</p>
+            {PLATFORMS.map((platform) => (
+              <button
+                key={platform.value}
+                type="button"
+                onClick={() => {
+                  setPage(1);
+                  setSearchScope(platform.value);
+                }}
+                className={`segmented-item ${searchScope === platform.value ? "is-active" : ""}`}
+              >
+                {platform.label}
+              </button>
+            ))}
           </div>
-          <button type="button" onClick={handleApply} className="btn-secondary">Search</button>
-        </div>}
-        {searchScope === "github" && search.trim() && (
-          <p className="font-mono text-[10px] text-ink-muted pt-1">
-            GitHub search is sorted by stars. Results are cached in the local index for later analysis.
+
+          {!external && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                id="trending-sort-label"
+                className="whitespace-nowrap text-[11.5px] font-medium text-ink-muted"
+              >
+                Sort by
+              </span>
+              <div
+                className={`segmented max-w-full overflow-x-auto transition-opacity ${
+                  searchScope === "github" ? "pointer-events-none opacity-45" : ""
+                }`}
+                role="group"
+                aria-labelledby="trending-sort-label"
+                aria-disabled={searchScope === "github"}
+              >
+                {(
+                  [
+                    ["stars", "Stars"],
+                    ["viral", "Viral"],
+                    ["forks", "Forks"],
+                    ["updated", "Updated"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    disabled={searchScope === "github"}
+                    aria-pressed={sortBy === value}
+                    onClick={() => {
+                      setPage(1);
+                      setSortBy(value);
+                    }}
+                    className={`segmented-item ${sortBy === value ? "is-active" : ""}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {external && (
+          <div className="flex flex-wrap items-center gap-3 border-t border-rule/60 pt-3.5">
+            {searchScope === "bitbucket" && (
+              <input
+                value={workspace}
+                onChange={(e) => setWorkspace(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleApply()}
+                placeholder="Bitbucket workspace ID"
+                aria-label="Bitbucket workspace ID"
+                className="input-field w-full sm:w-64"
+              />
+            )}
+            <p className="text-[11.5px] leading-relaxed text-ink-muted">
+              Enter at least two characters, then press Enter or Search.
+              {searchScope === "bitbucket" ? " Bitbucket searches inside the workspace above." : ""}
+            </p>
+          </div>
+        )}
+
+        {!external && filtersOpen && (
+          <div className="animate-rise space-y-3 rounded-2xl border border-rule/60 bg-canvas/35 p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-semibold text-ink-secondary">Language</span>
+                <input
+                  value={language}
+                  list="reporadar-languages"
+                  onChange={(e) => setLanguage(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleApply()}
+                  placeholder="e.g. Python"
+                  className="input-field w-full"
+                />
+                <datalist id="reporadar-languages">
+                  {availableLanguages.map((lang) => (
+                    <option key={lang} value={lang} />
+                  ))}
+                </datalist>
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-semibold text-ink-secondary">Category</span>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="input-field w-full"
+                >
+                  <option value="">All categories</option>
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-semibold text-ink-secondary">Activity</span>
+                <select
+                  value={periodFilter}
+                  onChange={(e) => setPeriodFilter(e.target.value as "" | "day" | "week" | "month")}
+                  className="input-field w-full"
+                >
+                  <option value="">Any time</option>
+                  <option value="day">Active today</option>
+                  <option value="week">Active this week</option>
+                  <option value="month">Active this month</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-semibold text-ink-secondary">Minimum stars</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={minStars}
+                  onChange={(e) => setMinStars(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleApply()}
+                  placeholder="0"
+                  className="input-field w-full tabular-nums"
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-semibold text-ink-secondary">Minimum forks</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={minForks}
+                  onChange={(e) => setMinForks(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleApply()}
+                  placeholder="0"
+                  className="input-field w-full tabular-nums"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule/50 pt-3">
+              <p className="text-[11.5px] text-ink-muted">
+                Press Enter in any field to apply, or use the buttons on the right.
+              </p>
+              <div className="flex items-center gap-2">
+                {activeFilterCount > 0 && (
+                  <button type="button" onClick={handleResetFilters} className="btn-ghost text-xs">
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} /> Reset
+                  </button>
+                )}
+                <button type="button" onClick={handleApply} className="btn-primary min-h-0 px-4 py-2 text-xs">
+                  Apply filters
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!external && activeFilterCount > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] font-medium text-ink-muted">Active</span>
+            {language.trim() && (
+              <button
+                type="button"
+                className="chip chip-accent"
+                onClick={() => {
+                  setLanguage("");
+                  requestReload(1);
+                }}
+              >
+                Language: {language.trim()} <X className="h-3 w-3" />
+              </button>
+            )}
+            {category.trim() && (
+              <button
+                type="button"
+                className="chip chip-accent"
+                onClick={() => {
+                  setCategory("");
+                  requestReload(1);
+                }}
+              >
+                Category: {category.trim()} <X className="h-3 w-3" />
+              </button>
+            )}
+            {periodFilter && (
+              <button
+                type="button"
+                className="chip chip-accent"
+                onClick={() => {
+                  setPeriodFilter("");
+                  requestReload(1);
+                }}
+              >
+                Active: {periodFilter === "day" ? "today" : periodFilter === "week" ? "this week" : "this month"}{" "}
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {(Number.parseInt(minStars, 10) || 0) > 0 && (
+              <button
+                type="button"
+                className="chip chip-accent"
+                onClick={() => {
+                  setMinStars("0");
+                  requestReload(1);
+                }}
+              >
+                ≥ {Number.parseInt(minStars, 10).toLocaleString()} stars <X className="h-3 w-3" />
+              </button>
+            )}
+            {(Number.parseInt(minForks, 10) || 0) > 0 && (
+              <button
+                type="button"
+                className="chip chip-accent"
+                onClick={() => {
+                  setMinForks("0");
+                  requestReload(1);
+                }}
+              >
+                ≥ {Number.parseInt(minForks, 10).toLocaleString()} forks <X className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="ml-1 text-[11px] font-medium text-ink-muted transition-colors hover:text-ink"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+
+        {searchScope === "github" && termLength >= 2 && (
+          <p className="text-[11.5px] leading-relaxed text-ink-muted">
+            GitHub results are ranked by stars and cached in your local index so you can inspect them later.
           </p>
         )}
       </div>
 
+      {/* Save-to-collection tray */}
       {saveTarget && (
-        <div className="panel border-l-2 border-l-accent p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-mono text-ink">
-              Save <span className="text-accent font-medium">{saveTarget.full_name}</span> to
-              collection
-            </h3>
+        <div className="panel space-y-4 border-accent/25 p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="icon-tile h-10 w-10">
+                <BookmarkPlus className="h-4 w-4" strokeWidth={1.9} />
+              </span>
+              <div className="min-w-0">
+                <p className="eyebrow text-[10px]">Save to collection</p>
+                <p className="mt-1 truncate text-[14px] font-semibold tracking-[-0.01em] text-ink">
+                  {saveTarget.full_name}
+                </p>
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => setSaveTarget(null)}
-              className="btn-ghost py-1 px-2 text-[11px]"
+              aria-label="Cancel saving"
+              className="btn-ghost btn-icon"
             >
-              Cancel
+              <X className="h-4 w-4" strokeWidth={1.9} />
             </button>
           </div>
+
           {collections.length === 0 ? (
-            <p className="text-xs text-ink-muted">
-              No collections yet. Create one in the Collections tab first.
+            <p className="rounded-xl border border-rule/60 bg-canvas/35 px-3.5 py-3 text-[12.5px] text-ink-secondary">
+              No collections yet. Create one in the Collections section first, then return here to save this project.
             </p>
           ) : (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <select
                 value={selectedCollectionId}
                 onChange={(e) => setSelectedCollectionId(Number(e.target.value))}
-                className="input-field text-xs"
+                aria-label="Target collection"
+                className="input-field w-full sm:w-56"
               >
                 {collections.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -358,15 +791,12 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
               <input
                 value={saveNotes}
                 onChange={(e) => setSaveNotes(e.target.value)}
-                placeholder="Optional note…"
-                className="input-field flex-1 min-w-[180px] text-xs"
+                onKeyDown={(e) => e.key === "Enter" && void handleConfirmSave()}
+                placeholder="Add a note (optional)…"
+                className="input-field min-w-0 flex-1"
               />
-              <button
-                type="button"
-                onClick={() => void handleConfirmSave()}
-                className="btn-primary py-1.5"
-              >
-                Save
+              <button type="button" onClick={() => void handleConfirmSave()} className="btn-primary shrink-0">
+                Save project
               </button>
             </div>
           )}
@@ -374,33 +804,28 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       )}
 
       {loading ? (
-        <div className="py-16 font-mono text-xs text-ink-muted text-center border-b border-rule">
-          Loading repositories…
-        </div>
+        <CardGridSkeleton count={6} />
       ) : external ? (
-        <div className="space-y-3">
-          {stale && <div className="notice-ok">Showing previously cached results. The platform is currently unavailable.</div>}
-          {discovered.length === 0 ? <div className="panel p-10 text-center text-sm text-ink-secondary">
-            {searchScope === "bitbucket" && !workspace.trim() ? "Enter a Bitbucket workspace ID to search." : search.trim().length < 2 ? "Enter a search term to discover repositories." : "No repositories found."}
-          </div> : <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {discovered.map((repo) => <article key={`${repo.provider}:${repo.external_id}`} className="panel p-5 space-y-3">
-              <div className="eyebrow">{repo.provider}</div>
-              <h3 className="font-semibold text-ink break-words">{repo.full_name}</h3>
-              <p className="text-sm text-ink-secondary">{repo.description || "No description provided."}</p>
-              <div className="font-mono text-xs text-ink-muted">
-                {[repo.language, repo.stars !== null ? `★ ${repo.stars}` : null, repo.forks !== null ? `Forks ${repo.forks}` : null].filter(Boolean).join(" · ")}
-              </div>
-              {isSafeHttpUrl(repo.url) && <a href={repo.url} target="_blank" rel="noreferrer noopener" className="text-accent text-xs">Open repository ↗</a>}
-            </article>)}
-          </div>}
+        <div className="space-y-4">
+          {stale && (
+            <div className="notice-warn">
+              Showing previously cached results — this platform is currently unavailable.
+            </div>
+          )}
+          {discovered.length === 0 ? (
+            renderEmpty()
+          ) : (
+            <div className="stagger grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {discovered.map((repo) => (
+                <ExternalRepoCard key={`${repo.provider}:${repo.external_id}`} repo={repo} />
+              ))}
+            </div>
+          )}
         </div>
       ) : items.length === 0 ? (
-        <div className="panel p-10 text-center text-sm text-ink-secondary">
-          No repositories match your filters. Try adjusting them or select{" "}
-          <strong className="text-ink">Sync GitHub</strong>.
-        </div>
+        renderEmpty()
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="stagger grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {items.map((repo) => (
             <RepoCard
               key={repo.id}
@@ -412,18 +837,19 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         </div>
       )}
 
-      {(external ? page > 1 || hasNext : total > 12) && (
-        <div className="flex items-center justify-between pt-5 border-t border-rule">
+      {!loading && (external ? page > 1 || hasNext : total > 12) && (
+        <div className="flex items-center justify-between gap-3 border-t border-rule/60 pt-6">
           <button
             type="button"
             disabled={page <= 1}
             onClick={() => setPage((p) => p - 1)}
             className="btn-secondary"
           >
-            ← Previous
+            <ChevronLeft className="h-4 w-4" strokeWidth={1.9} /> Previous
           </button>
-          <span className="font-mono text-xs text-ink-muted tabular-nums">
-            Page {page}{external ? "" : ` / ${totalPages}`}
+          <span className="chip px-3 py-1.5 tabular-nums">
+            Page {page}
+            {external ? "" : ` of ${totalPages}`}
           </span>
           <button
             type="button"
@@ -431,7 +857,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
             onClick={() => setPage((p) => p + 1)}
             className="btn-secondary"
           >
-            Next →
+            Next <ChevronRight className="h-4 w-4" strokeWidth={1.9} />
           </button>
         </div>
       )}

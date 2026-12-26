@@ -1,8 +1,26 @@
 import { useEffect, useState } from "react";
-import { Check, Code2, Copy, Download, Eye, Lock, Trash2 } from "lucide-react";
+import type { ReactNode } from "react";
+import {
+  Check,
+  ChevronDown,
+  Clock3,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  Loader2,
+  Lock,
+  Megaphone,
+  Newspaper,
+  PenLine,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { api } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { PageHeader } from "../components/PageHeader";
+import { EmptyState, Skeleton, Toggle } from "../components/ui";
 import type { CollectionView, DigestResponse, SavedDigestSummary } from "../types";
 import { isSafeHttpUrl, triggerTextDownload } from "../utils/format";
 
@@ -12,12 +30,31 @@ interface DigestPageProps {
   onOpenBilling: () => void;
 }
 
+function FieldLabel({ children }: { children: ReactNode }) {
+  return (
+    <span className="mb-1.5 block text-[11px] font-semibold text-ink-secondary">{children}</span>
+  );
+}
+
+function PreviewTabsSkeleton() {
+  return (
+    <div className="space-y-4" role="status" aria-label="Loading preview">
+      <div className="flex items-center justify-between gap-4">
+        <Skeleton className="h-9 w-64 rounded-xl" />
+        <Skeleton className="h-8 w-28 rounded-xl" />
+      </div>
+      <Skeleton className="h-[440px] w-full rounded-2xl" />
+    </div>
+  );
+}
+
 export function DigestPage({ onOpenBilling }: DigestPageProps) {
   const [collections, setCollections] = useState<CollectionView[]>([]);
   const [savedList, setSavedList] = useState<SavedDigestSummary[]>([]);
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("markdown");
   const [showRawHtml, setShowRawHtml] = useState(false);
+  const [sponsorOpen, setSponsorOpen] = useState(false);
 
   const [title, setTitle] = useState("REPORADAR Weekly Digest");
   const [editionLabel, setEditionLabel] = useState("Édition #1");
@@ -139,7 +176,8 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
 
   const downloadCurrent = () => {
     if (!digest) return;
-    const base = digest.title.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "digest";
+    const base =
+      digest.title.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "digest";
     if (activeTab === "markdown") {
       triggerTextDownload(`${base}.md`, digest.markdown, "text/markdown;charset=utf-8");
     } else if (activeTab === "html" && !isLocked("html")) {
@@ -151,9 +189,22 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
         "text/plain;charset=utf-8"
       );
     } else if (activeTab === "linkedin" && !isLocked("linkedin")) {
-      triggerTextDownload(`${base}-linkedin.txt`, digest.linkedin_post, "text/plain;charset=utf-8");
+      triggerTextDownload(
+        `${base}-linkedin.txt`,
+        digest.linkedin_post,
+        "text/plain;charset=utf-8"
+      );
     }
   };
+
+  const tabs: [TabKey, string][] = [
+    ["markdown", "Markdown"],
+    ["html", "HTML Email"],
+    ["x", `X Thread (${digest?.x_thread.length ?? 0})`],
+    ["linkedin", "LinkedIn"],
+  ];
+
+  const activeLocked = isLocked(activeTab);
 
   return (
     <div className="space-y-6">
@@ -161,16 +212,32 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
         index="07"
         section="Research"
         title="Newsletter & Digest"
-        description="Draft structured editions for Substack, Beehiiv, X threads, and LinkedIn with optional sponsor blocks."
+        description="Draft structured editions for Substack, Beehiiv, X threads, and LinkedIn — with optional sponsor blocks and calls to action."
       />
 
       {error && <ErrorBanner message={error} />}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <form onSubmit={handleGenerate} className="lg:col-span-5 panel p-5 space-y-4 h-fit">
-          <div className="grid grid-cols-2 gap-3">
-            <label className="col-span-2 block space-y-1">
-              <span className="eyebrow text-[10px]">Title</span>
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        {/* Compose panel */}
+        <form
+          onSubmit={handleGenerate}
+          className="panel flex flex-col gap-5 p-5 sm:p-6 lg:col-span-5"
+        >
+          <div className="flex items-start gap-3.5">
+            <span className="icon-tile h-11 w-11">
+              <PenLine className="h-[19px] w-[19px]" strokeWidth={1.8} />
+            </span>
+            <div className="min-w-0">
+              <p className="eyebrow text-[10px] text-accent">Compose</p>
+              <h2 className="mt-1 font-display text-[21px] font-semibold leading-tight tracking-[-0.03em] text-ink">
+                Shape this week&apos;s issue
+              </h2>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 border-t border-rule/60 pt-5 sm:grid-cols-2">
+            <label className="block sm:col-span-2">
+              <FieldLabel>Title</FieldLabel>
               <input
                 className="input-field w-full"
                 value={title}
@@ -179,8 +246,8 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                 required
               />
             </label>
-            <label className="block space-y-1">
-              <span className="eyebrow text-[10px]">Edition</span>
+            <label className="block">
+              <FieldLabel>Edition</FieldLabel>
               <input
                 className="input-field w-full"
                 value={editionLabel}
@@ -189,8 +256,8 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                 maxLength={60}
               />
             </label>
-            <label className="block space-y-1">
-              <span className="eyebrow text-[10px]">Language</span>
+            <label className="block">
+              <FieldLabel>Language</FieldLabel>
               <select
                 className="input-field w-full"
                 value={outputLang}
@@ -202,212 +269,272 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
             </label>
           </div>
 
-          <div className="flex border-b border-rule">
-            {(["auto", "collection"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setSourceMode(m)}
-                className={`flex-1 pb-2 text-xs font-mono border-b-2 transition-colors ${
-                  sourceMode === m
-                    ? "border-accent text-ink font-medium"
-                    : "border-transparent text-ink-muted hover:text-ink"
-                }`}
-              >
-                {m === "auto" ? "Auto Top Repos" : "From Collection"}
-              </button>
-            ))}
+          <div className="space-y-4 rounded-2xl border border-rule/60 bg-canvas/25 p-4">
+            <div className="segmented flex w-full" role="group" aria-label="Content source">
+              {(["auto", "collection"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setSourceMode(m)}
+                  aria-pressed={sourceMode === m}
+                  className={`segmented-item flex-1 ${sourceMode === m ? "is-active" : ""}`}
+                >
+                  {m === "auto" ? "Auto top repos" : "From a collection"}
+                </button>
+              ))}
+            </div>
+
+            {sourceMode === "auto" ? (
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <FieldLabel>Period</FieldLabel>
+                  <select
+                    className="input-field w-full"
+                    value={period}
+                    onChange={(e) => setPeriod(e.target.value as "day" | "week" | "month")}
+                  >
+                    <option value="day">Last 24h</option>
+                    <option value="week">Last 7 days</option>
+                    <option value="month">Last 30 days</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <FieldLabel>Sort by</FieldLabel>
+                  <select
+                    className="input-field w-full"
+                    value={sortBy}
+                    onChange={(e) =>
+                      setSortBy(e.target.value as "viral" | "stars" | "forks" | "updated")
+                    }
+                  >
+                    <option value="viral">Viral Score</option>
+                    <option value="stars">Stars</option>
+                    <option value="forks">Forks</option>
+                    <option value="updated">Updated</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <FieldLabel>Language filter</FieldLabel>
+                  <input
+                    className="input-field w-full"
+                    value={languageFilter}
+                    onChange={(e) => setLanguageFilter(e.target.value)}
+                    placeholder="Python, Rust…"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>Top N repos</FieldLabel>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    className="input-field w-full font-mono tabular-nums"
+                    value={topN}
+                    onChange={(e) =>
+                      setTopN(Math.max(1, Math.min(20, Number(e.target.value) || 5)))
+                    }
+                  />
+                </label>
+                <label className="col-span-2 block">
+                  <FieldLabel>Category filter</FieldLabel>
+                  <input
+                    className="input-field w-full"
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    placeholder="AI Agents, Rust Ecosystem…"
+                  />
+                </label>
+              </div>
+            ) : (
+              <label className="block">
+                <FieldLabel>Collection</FieldLabel>
+                <select
+                  className="input-field w-full"
+                  value={collectionId}
+                  onChange={(e) => setCollectionId(e.target.value)}
+                >
+                  {collections.length === 0 && <option value="">No collections yet</option>}
+                  {collections.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.items.length} repos)
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
 
-          {sourceMode === "auto" ? (
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block space-y-1">
-                <span className="eyebrow text-[10px]">Period</span>
-                <select
-                  className="input-field w-full text-xs"
-                  value={period}
-                  onChange={(e) => setPeriod(e.target.value as "day" | "week" | "month")}
-                >
-                  <option value="day">Last 24h</option>
-                  <option value="week">Last 7 days</option>
-                  <option value="month">Last 30 days</option>
-                </select>
-              </label>
-              <label className="block space-y-1">
-                <span className="eyebrow text-[10px]">Sort by</span>
-                <select
-                  className="input-field w-full text-xs"
-                  value={sortBy}
-                  onChange={(e) =>
-                    setSortBy(e.target.value as "viral" | "stars" | "forks" | "updated")
-                  }
-                >
-                  <option value="viral">Viral Score</option>
-                  <option value="stars">Stars</option>
-                  <option value="forks">Forks</option>
-                  <option value="updated">Updated</option>
-                </select>
-              </label>
-              <label className="block space-y-1">
-                <span className="eyebrow text-[10px]">Language filter</span>
-                <input
-                  className="input-field w-full text-xs"
-                  value={languageFilter}
-                  onChange={(e) => setLanguageFilter(e.target.value)}
-                  placeholder="Python, Rust…"
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="eyebrow text-[10px]">Top N repos</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  className="input-field w-full text-xs font-mono tabular-nums"
-                  value={topN}
-                  onChange={(e) => setTopN(Math.max(1, Math.min(20, Number(e.target.value) || 5)))}
-                />
-              </label>
-              <label className="col-span-2 block space-y-1">
-                <span className="eyebrow text-[10px]">Category filter</span>
-                <input
-                  className="input-field w-full text-xs"
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  placeholder="AI Agents, Rust Ecosystem…"
-                />
-              </label>
-            </div>
-          ) : (
-            <label className="block space-y-1">
-              <span className="eyebrow text-[10px]">Collection</span>
-              <select
-                className="input-field w-full text-xs"
-                value={collectionId}
-                onChange={(e) => setCollectionId(e.target.value)}
-              >
-                {collections.length === 0 && <option value="">No collections yet</option>}
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.items.length} repos)
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          <label className="block space-y-1">
-            <span className="eyebrow text-[10px]">Custom intro (optional)</span>
+          <label className="block">
+            <FieldLabel>Custom intro (optional)</FieldLabel>
             <textarea
               rows={2}
-              className="input-field w-full text-xs"
+              className="input-field w-full"
               value={introNote}
               onChange={(e) => setIntroNote(e.target.value)}
-              placeholder="Leave blank for automatic summary…"
+              placeholder="Leave blank for an automatic summary…"
             />
           </label>
 
-          <div className="pt-3 border-t border-rule space-y-3">
-            <div className="eyebrow text-accent">Monetization · Sponsor & CTA</div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block space-y-1">
-                <span className="eyebrow text-[10px]">Sponsor name</span>
-                <input
-                  className="input-field w-full text-xs"
-                  value={sponsorLabel}
-                  onChange={(e) => setSponsorLabel(e.target.value)}
-                  placeholder="Acme DevTools"
+          {/* Collapsible sponsor & CTA */}
+          <div className="overflow-hidden rounded-2xl border border-rule/60 bg-canvas/25">
+            <button
+              type="button"
+              onClick={() => setSponsorOpen((open) => !open)}
+              aria-expanded={sponsorOpen}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-subtle/40"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] border border-warn/25 bg-warn/[0.12] text-warn">
+                  <Megaphone className="h-3.5 w-3.5" strokeWidth={1.8} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[12.5px] font-semibold text-ink">
+                    Sponsor &amp; CTA
+                  </span>
+                  <span className="block text-[11px] text-ink-muted">
+                    Optional monetization block
+                  </span>
+                </span>
+              </span>
+              <span className="flex items-center gap-2">
+                {(sponsorLabel.trim() || ctaText.trim()) && (
+                  <span className="chip chip-accent px-2 py-0.5 text-[10px]">Set</span>
+                )}
+                <ChevronDown
+                  className={`h-4 w-4 text-ink-muted transition-transform duration-200 ${
+                    sponsorOpen ? "rotate-180" : ""
+                  }`}
+                  strokeWidth={1.9}
                 />
-              </label>
-              <label className="block space-y-1">
-                <span className="eyebrow text-[10px]">Sponsor URL</span>
-                <input
-                  className="input-field w-full text-xs font-mono"
-                  value={sponsorUrl}
-                  onChange={(e) => setSponsorUrl(e.target.value)}
-                  placeholder="https://…"
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="eyebrow text-[10px]">CTA label</span>
-                <input
-                  className="input-field w-full text-xs"
-                  value={ctaText}
-                  onChange={(e) => setCtaText(e.target.value)}
-                  placeholder="Subscribe to Pro"
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="eyebrow text-[10px]">CTA URL</span>
-                <input
-                  className="input-field w-full text-xs font-mono"
-                  value={ctaUrl}
-                  onChange={(e) => setCtaUrl(e.target.value)}
-                  placeholder="https://…"
-                />
-              </label>
+              </span>
+            </button>
+
+            {sponsorOpen && (
+              <div className="animate-rise grid grid-cols-1 gap-3 border-t border-rule/60 p-4 sm:grid-cols-2">
+                <label className="block">
+                  <FieldLabel>Sponsor name</FieldLabel>
+                  <input
+                    className="input-field w-full"
+                    value={sponsorLabel}
+                    onChange={(e) => setSponsorLabel(e.target.value)}
+                    placeholder="Acme DevTools"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>Sponsor URL</FieldLabel>
+                  <input
+                    className="input-field w-full font-mono text-[12px]"
+                    value={sponsorUrl}
+                    onChange={(e) => setSponsorUrl(e.target.value)}
+                    placeholder="https://…"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>CTA label</FieldLabel>
+                  <input
+                    className="input-field w-full"
+                    value={ctaText}
+                    onChange={(e) => setCtaText(e.target.value)}
+                    placeholder="Subscribe to Pro"
+                  />
+                </label>
+                <label className="block">
+                  <FieldLabel>CTA URL</FieldLabel>
+                  <input
+                    className="input-field w-full font-mono text-[12px]"
+                    value={ctaUrl}
+                    onChange={(e) => setCtaUrl(e.target.value)}
+                    placeholder="https://…"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 rounded-2xl border border-rule/60 bg-canvas/25 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <Toggle
+                checked={includeTrends}
+                onChange={setIncludeTrends}
+                label="Include trends"
+                description="Add emerging clusters to the issue"
+              />
+            </div>
+            <div className="border-t border-rule/50 pt-3">
+              <Toggle
+                checked={useOllama}
+                onChange={setUseOllama}
+                label="Ollama intro"
+                description="Draft the introduction with a local model"
+              />
+            </div>
+            <div className="border-t border-rule/50 pt-3">
+              <Toggle
+                checked={saveDraft}
+                onChange={setSaveDraft}
+                label="Save draft"
+                description="Keep this issue in your local workspace"
+              />
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-4 text-xs text-ink-secondary pt-1">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeTrends}
-                onChange={(e) => setIncludeTrends(e.target.checked)}
-              />
-              Include trends
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useOllama}
-                onChange={(e) => setUseOllama(e.target.checked)}
-              />
-              Ollama intro
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={saveDraft}
-                onChange={(e) => setSaveDraft(e.target.checked)}
-              />
-              Save draft
-            </label>
-          </div>
-
-          <button type="submit" disabled={loading} className="btn-primary w-full py-2.5">
+          <button type="submit" disabled={loading} className="btn-primary min-h-[46px] w-full">
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.9} />
+            ) : (
+              <Sparkles className="h-4 w-4" strokeWidth={1.8} />
+            )}
             {loading ? "Generating…" : "Generate Digest"}
           </button>
 
           {savedList.length > 0 && (
-            <div className="pt-4 border-t border-rule space-y-2">
-              <div className="eyebrow">Saved Drafts ({savedList.length})</div>
-              <div className="divide-y divide-rule max-h-56 overflow-y-auto pr-1">
+            <div className="space-y-3 border-t border-rule/60 pt-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="eyebrow text-[10px]">Saved drafts</span>
+                <span className="chip px-2 py-0.5 text-[10px] tabular-nums">
+                  {savedList.length}
+                </span>
+              </div>
+              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
                 {savedList.map((d) => (
                   <div
                     key={d.id}
-                    className="flex items-center justify-between gap-2 py-2.5 text-xs"
+                    className={`group flex items-center gap-2 rounded-2xl border p-2.5 transition-colors ${
+                      digest?.id === d.id
+                        ? "border-accent/35 bg-accent/[0.08]"
+                        : "border-rule/60 bg-canvas/25 hover:border-accent/30 hover:bg-subtle/35"
+                    }`}
                   >
                     <button
                       type="button"
                       onClick={() => void handleOpenSaved(d.id)}
-                      className="text-left flex-1 min-w-0 hover:text-accent transition-colors"
+                      className="min-w-0 flex-1 text-left"
                     >
-                      <div className="font-medium text-ink truncate">{d.title}</div>
-                      <div className="font-mono text-[10px] text-ink-muted tabular-nums">
-                        {d.edition_label || "Draft"} · {d.repo_count} repos ·{" "}
-                        {d.output_language.toUpperCase()}
-                      </div>
+                      <span className="flex items-center gap-2">
+                        <FileText
+                          className="h-3.5 w-3.5 shrink-0 text-accent"
+                          strokeWidth={1.8}
+                        />
+                        <span className="truncate text-[12.5px] font-medium text-ink transition-colors group-hover:text-accent">
+                          {d.title}
+                        </span>
+                      </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-x-1.5 pl-5 text-[10.5px] text-ink-muted">
+                        <span>{d.edition_label || "Draft"}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{d.repo_count} repos</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-medium uppercase">{d.output_language}</span>
+                      </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDeleteSaved(d.id)}
-                      className="text-ink-muted hover:text-danger p-1 transition-colors"
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-danger/10 hover:text-danger"
                       title="Delete draft"
                       aria-label={`Delete draft ${d.title}`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
                     </button>
                   </div>
                 ))}
@@ -416,64 +543,73 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
           )}
         </form>
 
-        <div className="lg:col-span-7 panel p-5 space-y-4 min-h-[420px]">
+        {/* Preview panel */}
+        <div className="panel flex min-h-[480px] flex-col gap-5 p-5 sm:p-6 lg:col-span-7">
           {!digest ? (
-            <div className="h-full flex flex-col items-center justify-center text-center py-24 space-y-2">
-              <div className="eyebrow">No active draft</div>
-              <p className="font-display text-2xl font-normal text-ink">
-                Ready to assemble your next issue
-              </p>
-              <p className="text-xs text-ink-secondary max-w-sm leading-relaxed">
-                Configure source, sponsor slot, and CTA on the left to produce Markdown, email
-                HTML, an X thread, and a LinkedIn post.
-              </p>
+            <div className="flex flex-1 flex-col items-center justify-center gap-5 py-14 text-center">
+              <span className="grid h-16 w-16 place-items-center rounded-[22px] border border-accent/25 bg-gradient-to-br from-accent/25 to-violet/10 text-accent">
+                <Newspaper className="h-7 w-7" strokeWidth={1.6} />
+              </span>
+              <div className="space-y-2">
+                <p className="eyebrow text-[10px] text-accent">Preview</p>
+                <h2 className="mx-auto max-w-sm font-display text-[26px] font-semibold leading-tight tracking-[-0.035em] text-ink">
+                  Ready to assemble your next issue
+                </h2>
+                <p className="mx-auto max-w-sm text-[13px] leading-relaxed text-ink-secondary">
+                  Configure the source, sponsor slot, and CTA on the left to produce Markdown,
+                  email HTML, an X thread, and a LinkedIn post.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                {["Markdown", "HTML Email", "X Thread", "LinkedIn"].map((label) => (
+                  <span key={label} className="chip px-2.5 py-1 text-[10.5px]">
+                    {label}
+                  </span>
+                ))}
+              </div>
+              {loading && <PreviewTabsSkeleton />}
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule">
-                <div className="flex flex-wrap gap-4">
-                  {(
-                    [
-                      ["markdown", "Markdown"],
-                      ["html", "HTML Email"],
-                      ["x", `X Thread (${digest.x_thread.length})`],
-                      ["linkedin", "LinkedIn"],
-                    ] as [TabKey, string][]
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setActiveTab(key)}
-                      className={`flex items-center gap-1.5 pb-2.5 text-xs font-mono border-b-2 transition-colors ${
-                        activeTab === key
-                          ? "border-accent text-ink font-medium"
-                          : "border-transparent text-ink-muted hover:text-ink"
-                      }`}
-                    >
-                      {isLocked(key) && (
-                        <Lock className="w-3 h-3 text-warn" strokeWidth={1.5} />
-                      )}
-                      {label}
-                    </button>
-                  ))}
+              <div className="flex flex-col gap-4 border-b border-rule/60 pb-4 xl:flex-row xl:items-end xl:justify-between">
+                <div className="min-w-0">
+                  <p className="eyebrow text-[10px] text-accent">Preview</p>
+                  <h2 className="mt-1 break-words font-display text-[23px] font-semibold leading-tight tracking-[-0.035em] text-ink">
+                    {digest.title}
+                  </h2>
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-ink-muted">
+                    {digest.edition_label && (
+                      <>
+                        <span>{digest.edition_label}</span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    )}
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <Clock3 className="h-3 w-3" strokeWidth={1.8} />
+                      {new Date(digest.generated_at).toLocaleDateString()}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">{digest.repos.length} repos</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold uppercase">{digest.output_language}</span>
+                  </p>
                 </div>
-
-                <div className="flex items-center gap-1.5 pb-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                   {activeTab === "html" && !isLocked("html") && (
                     <button
                       type="button"
                       onClick={() => setShowRawHtml((v) => !v)}
-                      className="btn-secondary py-1 px-2.5 text-[11px]"
+                      className="btn-secondary min-h-0 px-3 py-1.5 text-[11.5px]"
                     >
                       {showRawHtml ? (
-                        <Eye className="w-3 h-3" strokeWidth={1.5} />
+                        <Eye className="h-3.5 w-3.5" strokeWidth={1.8} />
                       ) : (
-                        <Code2 className="w-3 h-3" strokeWidth={1.5} />
+                        <Code2 className="h-3.5 w-3.5" strokeWidth={1.8} />
                       )}
                       {showRawHtml ? "Preview" : "Code"}
                     </button>
                   )}
-                  {!isLocked(activeTab) && (
+                  {!activeLocked && (
                     <>
                       <button
                         type="button"
@@ -489,21 +625,21 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                             activeTab
                           )
                         }
-                        className="btn-secondary py-1 px-2.5 text-[11px]"
+                        className="btn-secondary min-h-0 px-3 py-1.5 text-[11.5px]"
                       >
                         {copiedKey === activeTab ? (
-                          <Check className="w-3 h-3 text-accent" strokeWidth={1.5} />
+                          <Check className="h-3.5 w-3.5 text-success" strokeWidth={1.9} />
                         ) : (
-                          <Copy className="w-3 h-3" strokeWidth={1.5} />
+                          <Copy className="h-3.5 w-3.5" strokeWidth={1.8} />
                         )}
                         {copiedKey === activeTab ? "Copied" : "Copy"}
                       </button>
                       <button
                         type="button"
                         onClick={downloadCurrent}
-                        className="btn-primary py-1 px-2.5 text-[11px]"
+                        className="btn-primary min-h-0 px-3.5 py-1.5 text-[11.5px]"
                       >
-                        <Download className="w-3 h-3" strokeWidth={1.5} />
+                        <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
                         Export
                       </button>
                     </>
@@ -511,81 +647,147 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                 </div>
               </div>
 
+              <div
+                className="segmented w-full overflow-x-auto sm:w-fit"
+                role="tablist"
+                aria-label="Digest formats"
+              >
+                {tabs.map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    id={`digest-tab-${key}`}
+                    aria-selected={activeTab === key}
+                    aria-controls="digest-panel"
+                    onClick={() => setActiveTab(key)}
+                    className={`segmented-item ${activeTab === key ? "is-active" : ""}`}
+                  >
+                    {isLocked(key) && (
+                      <Lock className="h-3 w-3 text-warn" strokeWidth={1.9} />
+                    )}
+                    {label}
+                  </button>
+                ))}
+              </div>
+
               {digest.used_ollama && (
-                <div className="notice-ok">Intro enriched locally with Ollama.</div>
+                <div className="notice-ok" role="status">
+                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-success" strokeWidth={1.8} />
+                  <span>Intro enriched locally with Ollama.</span>
+                </div>
               )}
 
-              {isLocked(activeTab) ? (
-                <div className="py-20 text-center space-y-3">
-                  <Lock className="w-5 h-5 text-warn mx-auto" strokeWidth={1.5} />
-                  <div className="font-display text-xl text-ink">Pro feature locked</div>
-                  <p className="text-xs text-ink-secondary max-w-sm mx-auto leading-relaxed">
-                    Your current plan limits this export format because{" "}
-                    <code className="font-mono text-ink">ENFORCE_PLANS=true</code>. Upgrade to Pro
-                    or Team to unlock HTML newsletters and LinkedIn posts.
-                  </p>
-                  <button type="button" onClick={onOpenBilling} className="btn-primary">
-                    View Plans & Billing
-                  </button>
-                </div>
-              ) : activeTab === "markdown" ? (
-                <pre className="bg-canvas border border-rule rounded-[2px] p-4 text-xs text-ink whitespace-pre-wrap overflow-x-auto max-h-[600px] overflow-y-auto font-mono leading-relaxed">
-                  {digest.markdown}
-                </pre>
-              ) : activeTab === "html" ? (
-                showRawHtml ? (
-                  <pre className="bg-canvas border border-rule rounded-[2px] p-4 text-xs text-ink whitespace-pre-wrap overflow-x-auto max-h-[600px] overflow-y-auto font-mono">
-                    {digest.html}
-                  </pre>
-                ) : (
-                  <iframe
-                    title="Newsletter HTML Preview"
-                    sandbox=""
-                    srcDoc={digest.html}
-                    className="w-full h-[560px] rounded-[2px] border border-rule bg-[#080B12]"
+              <div
+                id="digest-panel"
+                role="tabpanel"
+                aria-labelledby={`digest-tab-${activeTab}`}
+                className="flex-1"
+              >
+                {activeLocked ? (
+                  <EmptyState
+                    icon={Lock}
+                    tone="accent"
+                    className="border-rule/60 bg-transparent shadow-none"
+                    title="Pro feature locked"
+                    description={
+                      <>
+                        Your current plan limits this export format because{" "}
+                        <code className="font-mono text-[12px] text-ink">ENFORCE_PLANS=true</code>{" "}
+                        is active. Upgrade to Pro or Team to unlock HTML newsletters and LinkedIn
+                        posts.
+                      </>
+                    }
+                    action={
+                      <button type="button" onClick={onOpenBilling} className="btn-primary">
+                        View Plans &amp; Billing
+                      </button>
+                    }
                   />
-                )
-              ) : activeTab === "x" ? (
-                <div className="divide-y divide-rule border border-rule bg-canvas rounded-[2px] max-h-[600px] overflow-y-auto">
-                  {digest.x_thread.map((tweet, idx) => (
-                    <div key={idx} className="p-4 space-y-2">
-                      <div className="flex items-center justify-between font-mono text-[10px] text-ink-muted">
-                        <span className="uppercase tracking-[0.1em]">
-                          Post {String(idx + 1).padStart(2, "0")}
-                        </span>
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`tabular-nums ${
-                              tweet.length > 280 ? "text-danger" : "text-accent"
-                            }`}
-                          >
-                            {tweet.length}/280
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void copyText(tweet, `tweet-${idx}`)}
-                            className="text-ink-muted hover:text-ink flex items-center gap-1 transition-colors"
-                          >
-                            {copiedKey === `tweet-${idx}` ? (
-                              <Check className="w-3 h-3 text-accent" strokeWidth={1.5} />
-                            ) : (
-                              <Copy className="w-3 h-3" strokeWidth={1.5} />
-                            )}
-                            Copy
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-[13px] text-ink leading-relaxed whitespace-pre-wrap">
-                        {tweet}
-                      </p>
+                ) : activeTab === "markdown" ? (
+                  <div className="overflow-hidden rounded-2xl border border-rule/60 bg-canvas/45">
+                    <div className="flex items-center justify-between gap-2 border-b border-rule/60 px-4 py-2.5">
+                      <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+                        <FileText className="h-3.5 w-3.5" strokeWidth={1.8} /> Markdown source
+                      </span>
+                      <span className="text-[10.5px] tabular-nums text-ink-muted">
+                        {digest.markdown.length.toLocaleString()} chars
+                      </span>
                     </div>
-                  ))}
-                </div>
-              ) : (
-                <pre className="bg-canvas border border-rule rounded-[2px] p-5 text-[13px] text-ink whitespace-pre-wrap max-h-[600px] overflow-y-auto leading-relaxed font-sans">
-                  {digest.linkedin_post}
-                </pre>
-              )}
+                    <pre className="max-h-[600px] overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-[12px] leading-relaxed text-ink">
+                      {digest.markdown}
+                    </pre>
+                  </div>
+                ) : activeTab === "html" ? (
+                  showRawHtml ? (
+                    <div className="overflow-hidden rounded-2xl border border-rule/60 bg-canvas/45">
+                      <div className="flex items-center gap-1.5 border-b border-rule/60 px-4 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+                        <Code2 className="h-3.5 w-3.5" strokeWidth={1.8} /> HTML source
+                      </div>
+                      <pre className="max-h-[600px] overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-[12px] leading-relaxed text-ink">
+                        {digest.html}
+                      </pre>
+                    </div>
+                  ) : (
+                    <div className="overflow-hidden rounded-2xl border border-rule/60 bg-canvas/45 p-2">
+                      <iframe
+                        title="Newsletter HTML Preview"
+                        sandbox=""
+                        srcDoc={digest.html}
+                        className="h-[560px] w-full rounded-xl border-0 bg-[#f5f5f7]"
+                      />
+                    </div>
+                  )
+                ) : activeTab === "x" ? (
+                  <div className="max-h-[600px] space-y-2.5 overflow-y-auto pr-1">
+                    {digest.x_thread.map((tweet, idx) => (
+                      <article
+                        key={idx}
+                        className="rounded-2xl border border-rule/60 bg-canvas/35 p-4"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+                            Post {String(idx + 1).padStart(2, "0")}
+                          </span>
+                          <div className="flex items-center gap-3">
+                            <span
+                              className={`text-[11px] font-medium tabular-nums ${
+                                tweet.length > 280 ? "text-danger" : "text-success"
+                              }`}
+                            >
+                              {tweet.length}/280
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void copyText(tweet, `tweet-${idx}`)}
+                              className="btn-ghost min-h-0 px-2 py-1 text-[11px]"
+                            >
+                              {copiedKey === `tweet-${idx}` ? (
+                                <Check className="h-3 w-3 text-success" strokeWidth={2} />
+                              ) : (
+                                <Copy className="h-3 w-3" strokeWidth={1.8} />
+                              )}
+                              {copiedKey === `tweet-${idx}` ? "Copied" : "Copy"}
+                            </button>
+                          </div>
+                        </div>
+                        <p className="mt-2.5 whitespace-pre-wrap text-[13.5px] leading-relaxed text-ink">
+                          {tweet}
+                        </p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="overflow-hidden rounded-2xl border border-rule/60 bg-canvas/45">
+                    <div className="flex items-center gap-1.5 border-b border-rule/60 px-4 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+                      <PenLine className="h-3.5 w-3.5" strokeWidth={1.8} /> LinkedIn post
+                    </div>
+                    <pre className="max-h-[600px] overflow-auto whitespace-pre-wrap break-words p-5 font-sans text-[13.5px] leading-relaxed text-ink">
+                      {digest.linkedin_post}
+                    </pre>
+                  </div>
+                )}
+              </div>
             </>
           )}
         </div>

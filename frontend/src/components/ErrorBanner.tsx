@@ -9,19 +9,17 @@ export function ErrorBanner({ message, onRetry }: Props) {
   return (
     <div
       role="alert"
-      className="border border-danger/30 border-l-2 border-l-danger bg-danger/[0.06] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-ink"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-danger/25 bg-danger/[0.08] px-4 py-3 backdrop-blur-xl"
     >
-      <div className="flex items-center gap-2.5 min-w-0">
-        <AlertTriangle className="w-3.5 h-3.5 text-danger shrink-0" strokeWidth={1.5} />
-        <span className="break-words">{message}</span>
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[10px] bg-danger/15 text-danger">
+          <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.8} />
+        </span>
+        <span className="break-words pt-1 text-[12.5px] leading-snug text-ink">{message}</span>
       </div>
       {onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-danger/40 hover:border-danger bg-surface text-[11px] font-mono text-danger shrink-0 rounded-[2px] transition-colors"
-        >
-          <RotateCw className="w-3 h-3" strokeWidth={1.5} /> Retry
+        <button type="button" onClick={onRetry} className="btn-secondary min-h-0 px-3 py-1.5 text-xs">
+          <RotateCw className="h-3.5 w-3.5" strokeWidth={1.8} /> Retry
         </button>
       )}
     </div>
