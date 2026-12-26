@@ -2,8 +2,226 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer utilities {
-  .glass-card {
-    @apply bg-[#111827]/75 backdrop-blur-md border border-slate-800/80 rounded-xl;
+/* RepoRadar visual system: dark is the product default. */
+:root {
+  color-scheme: dark;
+  --rr-canvas-rgb: 9 9 11;
+  --rr-sidebar-rgb: 12 12 15;
+  --rr-surface-rgb: 17 17 20;
+  --rr-subtle-rgb: 25 25 29;
+  --rr-rule-rgb: 48 48 56;
+  --rr-rule-strong-rgb: 93 93 106;
+  --rr-border-rgb: 255 255 255;
+  --rr-ink-rgb: 245 245 247;
+  --rr-ink-secondary-rgb: 161 161 170;
+  --rr-ink-muted-rgb: 113 113 122;
+  --rr-accent-rgb: 139 182 255;
+  --rr-accent-hover-rgb: 174 205 255;
+  --rr-accent-ink-rgb: 9 14 24;
+  --rr-danger-rgb: 248 113 113;
+  --rr-warn-rgb: 251 191 36;
+  --rr-chart-primary: #d9d9e2;
+  --rr-chart-accent: #8bb6ff;
+  --rr-chart-muted: #71717a;
+  --rr-chart-grid: rgba(255, 255, 255, 0.08);
+  --rr-chart-tick: #8a8a94;
+  --rr-tooltip-bg: #151519;
+  --rr-tooltip-border: rgba(255, 255, 255, 0.14);
+  --rr-tooltip-ink: #f5f5f7;
+}
+
+/* The existing Paper toggle remains available without changing component APIs. */
+html:not(.dark) {
+  color-scheme: light;
+  --rr-canvas-rgb: 246 247 249;
+  --rr-sidebar-rgb: 239 240 243;
+  --rr-surface-rgb: 255 255 255;
+  --rr-subtle-rgb: 241 242 245;
+  --rr-rule-rgb: 226 232 240;
+  --rr-rule-strong-rgb: 148 163 184;
+  --rr-border-rgb: 15 23 42;
+  --rr-ink-rgb: 15 23 42;
+  --rr-ink-secondary-rgb: 71 85 105;
+  --rr-ink-muted-rgb: 100 116 139;
+  --rr-accent-rgb: 37 99 235;
+  --rr-accent-hover-rgb: 29 78 216;
+  --rr-accent-ink-rgb: 239 246 255;
+  --rr-danger-rgb: 220 38 38;
+  --rr-warn-rgb: 180 83 9;
+  --rr-chart-primary: #0f172a;
+  --rr-chart-accent: #2563eb;
+  --rr-chart-muted: #94a3b8;
+  --rr-chart-grid: #e2e8f0;
+  --rr-chart-tick: #64748b;
+  --rr-tooltip-bg: #ffffff;
+  --rr-tooltip-border: #cbd5e1;
+  --rr-tooltip-ink: #0f172a;
+}
+
+@layer base {
+  html {
+    background: rgb(var(--rr-canvas-rgb));
+    color: rgb(var(--rr-ink-rgb));
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-rendering: optimizeLegibility;
   }
+
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    min-width: 320px;
+    background-image: radial-gradient(circle at 80% -10%, rgb(var(--rr-accent-rgb) / 0.08), transparent 32rem);
+  }
+
+  ::selection {
+    background: rgb(var(--rr-accent-rgb) / 0.25);
+    color: rgb(var(--rr-ink-rgb));
+  }
+
+  input[type="checkbox"] {
+    accent-color: rgb(var(--rr-accent-rgb));
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--rr-accent-rgb) / 0.9);
+    outline-offset: 3px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--rr-rule-strong-rgb) / 0.18) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgb(var(--rr-rule-strong-rgb) / 0.16);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--rr-rule-strong-rgb) / 0.28);
+  }
+}
+
+@layer components {
+  .panel {
+    @apply bg-surface border border-rule rounded-xl;
+    border-color: rgb(var(--rr-border-rgb) / 0.09);
+    box-shadow: 0 16px 45px rgb(0 0 0 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.025);
+    backdrop-filter: blur(12px);
+  }
+
+  .eyebrow {
+    @apply font-mono text-[10px] uppercase tracking-[0.14em] text-ink-muted;
+    line-height: 1.2;
+  }
+
+  .input-field {
+    @apply bg-canvas border border-rule rounded-lg px-3 py-2 text-sm text-ink placeholder:text-ink-muted/80 transition-all duration-200;
+    border-color: rgb(var(--rr-border-rgb) / 0.11);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.02);
+  }
+
+  .input-field:hover {
+    border-color: rgb(var(--rr-border-rgb) / 0.18);
+  }
+
+  .input-field:focus {
+    @apply outline-none;
+    border-color: rgb(var(--rr-accent-rgb) / 0.7);
+    box-shadow: 0 0 0 3px rgb(var(--rr-accent-rgb) / 0.11);
+  }
+
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost {
+    @apply transition-all duration-200;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold tracking-[0.01em] whitespace-nowrap;
+    box-shadow: 0 8px 20px rgb(var(--rr-accent-rgb) / 0.15), inset 0 1px 0 rgb(255 255 255 / 0.18);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 10px 26px rgb(var(--rr-accent-rgb) / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.2);
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-surface text-ink border border-rule hover:border-rule-strong disabled:opacity-40 disabled:cursor-not-allowed text-xs font-medium whitespace-nowrap;
+    border-color: rgb(var(--rr-border-rgb) / 0.12);
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background: rgb(var(--rr-subtle-rgb) / 0.78);
+    border-color: rgb(var(--rr-border-rgb) / 0.22);
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-ink-secondary hover:text-ink hover:bg-subtle disabled:opacity-40 disabled:cursor-not-allowed text-xs font-medium whitespace-nowrap;
+  }
+
+  .notice-ok,
+  .notice-warn,
+  .notice-danger {
+    @apply rounded-lg px-4 py-3 text-xs;
+    border: 1px solid rgb(var(--rr-border-rgb) / 0.09);
+  }
+
+  .notice-ok {
+    @apply border-accent/30 bg-accent/[0.08] text-ink;
+  }
+
+  .notice-warn {
+    @apply border-warn/30 bg-warn/[0.08] text-ink;
+  }
+
+  .notice-danger {
+    @apply border-danger/30 bg-danger/[0.08] text-ink;
+  }
+
+  .tag-flat {
+    @apply font-mono text-[11px] text-ink-secondary border border-rule bg-canvas px-2 py-1 rounded-md;
+    border-color: rgb(var(--rr-border-rgb) / 0.1);
+  }
+
+  .panel-hover {
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, box-shadow 200ms ease;
+  }
+
+  .panel-hover:hover {
+    transform: translateY(-2px);
+    border-color: rgb(var(--rr-border-rgb) / 0.18);
+    box-shadow: 0 20px 55px rgb(0 0 0 / 0.2), 0 0 0 1px rgb(var(--rr-accent-rgb) / 0.04);
+  }
+}
+
+select {
+  color-scheme: inherit;
+}
+
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }

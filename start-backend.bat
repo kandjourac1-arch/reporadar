@@ -75,7 +75,7 @@ if "%PYTHON_EXE%"=="py -3" (
     "%PYTHON_EXE%" -m venv .venv
 )
 if errorlevel 1 (
-    echo [ERROR] Failed to create Python virtual environment (.venv).
+    echo [ERROR] Failed to create Python virtual environment .venv.
     pause
     exit /b 1
 )

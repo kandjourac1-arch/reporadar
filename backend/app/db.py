@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -20,7 +21,58 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+def _restrict_db_permissions(path: Path) -> None:
+    try:
+        if path.exists():
+            os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return {str(r["name"]) for r in rows}
+
+
+def _migrate_workspace_isolation(conn: sqlite3.Connection) -> None:
+    """Idempotently add workspace_id columns and per-workspace uniqueness to legacy DBs."""
+    col_cols = _table_columns(conn, "collections")
+    if "workspace_id" not in col_cols:
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE collections_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    workspace_id TEXT NOT NULL DEFAULT 'default',
+                    name TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    UNIQUE(workspace_id, name)
+                );
+                INSERT INTO collections_new (id, workspace_id, name, description, created_at)
+                SELECT id, 'default', name, description, created_at FROM collections;
+                DROP TABLE collections;
+                ALTER TABLE collections_new RENAME TO collections;
+                """
+            )
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON;")
+
+    digest_cols = _table_columns(conn, "digests")
+    if "workspace_id" not in digest_cols:
+        conn.execute("ALTER TABLE digests ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default';")
+
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_collections_workspace ON collections(workspace_id);"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_digests_workspace ON digests(workspace_id, created_at DESC, id DESC);"
+    )
+
+
 def init_db() -> None:
+    db_path = get_db_path()
     with closing(_connect()) as conn:
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.executescript(
@@ -77,9 +129,11 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS collections (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE,
+                workspace_id TEXT NOT NULL DEFAULT 'default',
+                name TEXT NOT NULL,
                 description TEXT DEFAULT '',
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                UNIQUE(workspace_id, name)
             );
 
             CREATE TABLE IF NOT EXISTS collection_items (
@@ -107,6 +161,7 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS digests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                workspace_id TEXT NOT NULL DEFAULT 'default',
                 title TEXT NOT NULL,
                 edition_label TEXT DEFAULT '',
                 output_language TEXT NOT NULL DEFAULT 'fr',
@@ -156,7 +211,9 @@ def init_db() -> None:
                 ON users(email);
             """
         )
+        _migrate_workspace_isolation(conn)
         conn.commit()
+    _restrict_db_permissions(db_path)
 
 
 @contextmanager

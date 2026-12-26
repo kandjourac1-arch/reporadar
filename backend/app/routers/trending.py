@@ -1,7 +1,9 @@
 import math
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.config import settings
-from app.schemas import SnapshotPoint, SyncRequest, SyncResponse, TrendingResponse
+from app.schemas import SnapshotPoint, SyncRequest, SyncResponse, TrendingResponse, UserProfile
+from app.services.auth import get_current_user
+from app.services.billing import require_limit
 from app.services.github_client import GitHubAPIError, GitHubClient
 from app.services.repo_store import (
     get_available_languages,
@@ -14,6 +16,7 @@ from app.services.repo_store import (
     upsert_repository,
     utc_now_iso,
 )
+from app.services.security import get_client_ip, sync_force_limiter
 from app.services.trend_detector import get_trend_categories
 
 router = APIRouter(prefix="/api/trending", tags=["Trending"])
@@ -21,15 +24,16 @@ router = APIRouter(prefix="/api/trending", tags=["Trending"])
 
 @router.get("", response_model=TrendingResponse)
 def list_trending(
-    search: str | None = None,
-    language: str | None = None,
-    category: str | None = None,
+    search: str | None = Query(default=None, max_length=120),
+    language: str | None = Query(default=None, max_length=60),
+    category: str | None = Query(default=None, max_length=80),
     period: str | None = Query(default=None, pattern="^(day|week|month)$"),
-    min_stars: int = Query(default=0, ge=0),
-    min_forks: int = Query(default=0, ge=0),
+    min_stars: int = Query(default=0, ge=0, le=10_000_000),
+    min_forks: int = Query(default=0, ge=0, le=10_000_000),
     sort_by: str = Query(default="stars", pattern="^(stars|forks|viral|updated)$"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=10_000),
     page_size: int = Query(default=20, ge=1, le=50),
+    _: UserProfile = Depends(get_current_user),
 ) -> TrendingResponse:
     items, total = query_repositories(
         search=search,
@@ -57,12 +61,22 @@ def list_trending(
 
 
 @router.get("/languages", response_model=list[str])
-def list_languages() -> list[str]:
+def list_languages(_: UserProfile = Depends(get_current_user)) -> list[str]:
     return get_available_languages()
 
 
 @router.post("/sync", response_model=SyncResponse)
-async def sync_trending(req: SyncRequest) -> SyncResponse:
+async def sync_trending(
+    req: SyncRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> SyncResponse:
+    require_limit("max_sync_per_page", 0, attempted_add=req.per_page, workspace_id=user.workspace_id)
+    if req.force:
+        sync_force_limiter.check(
+            f"sync:{user.workspace_id}:{get_client_ip(request)}",
+            "Too many forced GitHub sync requests. Please wait before retrying.",
+        )
     lang_clean = req.language.strip() if req.language and req.language.strip() else None
     cat_clean = req.category.strip() if req.category and req.category.strip() else None
     query_desc = (
@@ -115,7 +129,10 @@ async def sync_trending(req: SyncRequest) -> SyncResponse:
 
 
 @router.get("/{repo_id}/snapshots", response_model=list[SnapshotPoint])
-def get_repo_snapshots(repo_id: int) -> list[SnapshotPoint]:
+def get_repo_snapshots(
+    repo_id: int,
+    _: UserProfile = Depends(get_current_user),
+) -> list[SnapshotPoint]:
     repo = get_repository_by_id(repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")

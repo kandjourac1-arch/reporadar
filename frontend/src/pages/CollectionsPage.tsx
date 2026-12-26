@@ -1,17 +1,27 @@
 import { useEffect, useState } from "react";
-import { Download, FolderPlus, GitCompare, Plus, Trash2 } from "lucide-react";
+import { Download, Plus, Trash2 } from "lucide-react";
 import {
   Bar,
   BarChart,
+  CartesianGrid,
   Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import { api } from "../api/client";
-import type { CollectionView, RepositorySummary } from "../types";
+import { api, downloadAuthenticated } from "../api/client";
+import type { CollectionView } from "../types";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { PageHeader } from "../components/PageHeader";
+import { RepositoryPicker } from "../components/RepositoryPicker";
+import { sanitizeFilename } from "../utils/format";
+import {
+  CHART_COLORS,
+  CHART_CURSOR_STYLE,
+  CHART_TICK_STYLE,
+  CHART_TOOLTIP_STYLE,
+} from "../utils/chartTheme";
 
 interface Props {
   onInspectRepo?: (fullName: string) => void;
@@ -26,58 +36,46 @@ function CollectionViralCompare({ items }: { items: CollectionView["items"] }) {
   const left = items.find((i) => i.repo.id === leftId)?.repo ?? items[0].repo;
   const right = items.find((i) => i.repo.id === rightId)?.repo ?? items[1].repo;
 
-  const chartData = [
+  const leftKey = left.name === right.name ? `${left.owner}/${left.name}` : left.name;
+  const rightKey = left.name === right.name ? `${right.owner}/${right.name}` : right.name;
+
+  const normalizedData = [
     {
       metric: "Star Growth (35)",
-      [left.name]: left.viral_score?.breakdown.star_growth ?? 0,
-      [right.name]: right.viral_score?.breakdown.star_growth ?? 0,
+      [leftKey]: left.viral_score?.breakdown.star_growth ?? 0,
+      [rightKey]: right.viral_score?.breakdown.star_growth ?? 0,
     },
     {
       metric: "Fork Prog. (20)",
-      [left.name]: left.viral_score?.breakdown.fork_progression ?? 0,
-      [right.name]: right.viral_score?.breakdown.fork_progression ?? 0,
+      [leftKey]: left.viral_score?.breakdown.fork_progression ?? 0,
+      [rightKey]: right.viral_score?.breakdown.fork_progression ?? 0,
     },
     {
       metric: "Dev Activity (20)",
-      [left.name]: left.viral_score?.breakdown.dev_activity ?? 0,
-      [right.name]: right.viral_score?.breakdown.dev_activity ?? 0,
+      [leftKey]: left.viral_score?.breakdown.dev_activity ?? 0,
+      [rightKey]: right.viral_score?.breakdown.dev_activity ?? 0,
     },
     {
       metric: "Community (15)",
-      [left.name]: left.viral_score?.breakdown.community_signals ?? 0,
-      [right.name]: right.viral_score?.breakdown.community_signals ?? 0,
+      [leftKey]: left.viral_score?.breakdown.community_signals ?? 0,
+      [rightKey]: right.viral_score?.breakdown.community_signals ?? 0,
     },
     {
       metric: "Consistency (10)",
-      [left.name]: left.viral_score?.breakdown.consistency ?? 0,
-      [right.name]: right.viral_score?.breakdown.consistency ?? 0,
+      [leftKey]: left.viral_score?.breakdown.consistency ?? 0,
+      [rightKey]: right.viral_score?.breakdown.consistency ?? 0,
     },
   ];
 
-  const leftKey = left.name === right.name ? `${left.owner}/${left.name}` : left.name;
-  const rightKey = left.name === right.name ? `${right.owner}/${right.name}` : right.name;
-  const normalizedData =
-    left.name === right.name
-      ? [
-          { metric: "Star Growth (35)", [leftKey]: left.viral_score?.breakdown.star_growth ?? 0, [rightKey]: right.viral_score?.breakdown.star_growth ?? 0 },
-          { metric: "Fork Prog. (20)", [leftKey]: left.viral_score?.breakdown.fork_progression ?? 0, [rightKey]: right.viral_score?.breakdown.fork_progression ?? 0 },
-          { metric: "Dev Activity (20)", [leftKey]: left.viral_score?.breakdown.dev_activity ?? 0, [rightKey]: right.viral_score?.breakdown.dev_activity ?? 0 },
-          { metric: "Community (15)", [leftKey]: left.viral_score?.breakdown.community_signals ?? 0, [rightKey]: right.viral_score?.breakdown.community_signals ?? 0 },
-          { metric: "Consistency (10)", [leftKey]: left.viral_score?.breakdown.consistency ?? 0, [rightKey]: right.viral_score?.breakdown.consistency ?? 0 },
-        ]
-      : chartData;
-
   return (
-    <div className="pt-4 border-t border-slate-800/70 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-xs uppercase tracking-wider text-cyan-400 font-semibold flex items-center gap-1.5">
-          <GitCompare className="w-3.5 h-3.5" /> Side-by-Side Viral Score Comparison
-        </h3>
+    <div className="pt-5 border-t border-rule space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="eyebrow">Side-by-Side Viral Score Comparison</h3>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <select
             value={left.id}
             onChange={(e) => setLeftId(Number(e.target.value))}
-            className="bg-[#080B12] border border-slate-800 rounded px-2 py-1"
+            className="input-field py-1 px-2 text-[11px] font-mono"
           >
             {items.map((i) => (
               <option key={i.repo.id} value={i.repo.id}>
@@ -85,11 +83,11 @@ function CollectionViralCompare({ items }: { items: CollectionView["items"] }) {
               </option>
             ))}
           </select>
-          <span className="text-slate-500">vs</span>
+          <span className="font-mono text-[10px] text-ink-muted uppercase">vs</span>
           <select
             value={right.id}
             onChange={(e) => setRightId(Number(e.target.value))}
-            className="bg-[#080B12] border border-slate-800 rounded px-2 py-1"
+            className="input-field py-1 px-2 text-[11px] font-mono"
           >
             {items.map((i) => (
               <option key={i.repo.id} value={i.repo.id}>
@@ -103,18 +101,29 @@ function CollectionViralCompare({ items }: { items: CollectionView["items"] }) {
       <div className="h-52">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={normalizedData}>
-            <XAxis dataKey="metric" stroke="#94a3b8" fontSize={11} />
-            <YAxis stroke="#94a3b8" fontSize={11} domain={[0, 35]} />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: "#111827",
-                borderColor: "#334155",
-                color: "#f8fafc",
+            <CartesianGrid vertical={false} stroke={CHART_COLORS.grid} />
+            <XAxis
+              dataKey="metric"
+              tick={CHART_TICK_STYLE}
+              axisLine={{ stroke: CHART_COLORS.grid }}
+              tickLine={false}
+            />
+            <YAxis
+              tick={CHART_TICK_STYLE}
+              axisLine={false}
+              tickLine={false}
+              width={32}
+              domain={[0, 35]}
+            />
+            <Tooltip contentStyle={CHART_TOOLTIP_STYLE} cursor={CHART_CURSOR_STYLE} />
+            <Legend
+              wrapperStyle={{
+                fontSize: "10px",
+                fontFamily: '"Cascadia Mono", Consolas, ui-monospace, monospace',
               }}
             />
-            <Legend wrapperStyle={{ fontSize: "11px" }} />
-            <Bar dataKey={leftKey} fill="#6366F1" radius={[4, 4, 0, 0]} />
-            <Bar dataKey={rightKey} fill="#06B6D4" radius={[4, 4, 0, 0]} />
+            <Bar dataKey={leftKey} fill={CHART_COLORS.primary} radius={[1, 1, 0, 0]} />
+            <Bar dataKey={rightKey} fill={CHART_COLORS.accent} radius={[1, 1, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -124,10 +133,11 @@ function CollectionViralCompare({ items }: { items: CollectionView["items"] }) {
 
 export function CollectionsPage({ onInspectRepo }: Props) {
   const [collections, setCollections] = useState<CollectionView[]>([]);
-  const [trackedRepos, setTrackedRepos] = useState<RepositorySummary[]>([]);
+  const [openPicker, setOpenPicker] = useState<number | null>(null);
+  const [addRepoByCol, setAddRepoByCol] = useState<Record<number, number>>({});
+  const [selectedNames, setSelectedNames] = useState<Record<number, string>>({});
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [addRepoByCol, setAddRepoByCol] = useState<Record<number, number>>({});
   const [addNoteByCol, setAddNoteByCol] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -136,12 +146,7 @@ export function CollectionsPage({ onInspectRepo }: Props) {
     setLoading(true);
     try {
       setError(null);
-      const [cols, trend] = await Promise.all([
-        api.getCollections(),
-        api.getTrending(new URLSearchParams({ page: "1", page_size: "50", sort_by: "stars" })),
-      ]);
-      setCollections(cols);
-      setTrackedRepos(trend.items);
+      setCollections(await api.getCollections());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load collections");
     } finally {
@@ -169,7 +174,25 @@ export function CollectionsPage({ onInspectRepo }: Props) {
     }
   };
 
+  const handleExport = async (
+    collectionId: number,
+    colName: string,
+    fmt: "markdown" | "json" | "csv"
+  ) => {
+    const ext = fmt === "markdown" ? "md" : fmt;
+    try {
+      setError(null);
+      await downloadAuthenticated(
+        `/api/collections/${collectionId}/export/${fmt}`,
+        `reporadar-${sanitizeFilename(colName, "collection")}.${ext}`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Export failed");
+    }
+  };
+
   const handleDeleteCollection = async (id: number) => {
+    if (!window.confirm("Delete this collection and its notes?")) return;
     try {
       setError(null);
       await api.deleteCollection(id);
@@ -180,7 +203,7 @@ export function CollectionsPage({ onInspectRepo }: Props) {
   };
 
   const handleAddItem = async (collectionId: number) => {
-    const repoId = addRepoByCol[collectionId] || trackedRepos[0]?.id;
+    const repoId = addRepoByCol[collectionId];
     if (!repoId) {
       setError("Sync repositories first before adding items to a collection.");
       return;
@@ -189,6 +212,7 @@ export function CollectionsPage({ onInspectRepo }: Props) {
       setError(null);
       await api.addToCollection(collectionId, repoId, addNoteByCol[collectionId] || "");
       setAddNoteByCol((prev) => ({ ...prev, [collectionId]: "" }));
+      setOpenPicker(null);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not add repository to collection");
@@ -196,6 +220,7 @@ export function CollectionsPage({ onInspectRepo }: Props) {
   };
 
   const handleRemoveItem = async (collectionId: number, repoId: number) => {
+    if (!window.confirm("Remove this repository from the collection?")) return;
     try {
       setError(null);
       await api.removeFromCollection(collectionId, repoId);
@@ -207,142 +232,152 @@ export function CollectionsPage({ onInspectRepo }: Props) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Collections</h1>
-        <p className="text-sm text-slate-400">
-          Organize saved repositories, add notes, compare Viral Scores, and export to Markdown, JSON, or CSV.
-        </p>
-      </div>
+      <PageHeader
+        index="06"
+        section="Research"
+        title="Collections"
+        description="Organize saved repositories, keep notes, compare Viral Scores, and export to Markdown, JSON, or CSV."
+      />
 
       {error && <ErrorBanner message={error} onRetry={() => void load()} />}
 
-      <div className="glass-card p-4 flex flex-wrap gap-3">
+      <div className="panel p-4 flex flex-wrap gap-3">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void handleCreate()}
           placeholder="Collection name"
-          className="bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm w-56 focus:outline-none focus:border-indigo-500"
+          className="input-field w-56"
         />
         <input
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void handleCreate()}
           placeholder="Description (optional)"
-          className="flex-1 min-w-[200px] bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+          className="input-field flex-1 min-w-[200px]"
         />
-        <button
-          onClick={() => void handleCreate()}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium"
-        >
-          <FolderPlus className="w-4 h-4" /> Create
+        <button type="button" onClick={() => void handleCreate()} className="btn-primary">
+          <Plus className="w-3.5 h-3.5" strokeWidth={1.5} /> Create
         </button>
       </div>
 
       {loading ? (
-        <div className="glass-card p-8 text-center text-sm text-slate-400">
-          Loading collections...
+        <div className="py-16 font-mono text-xs text-ink-muted text-center border-b border-rule">
+          Loading collections…
         </div>
       ) : collections.length === 0 ? (
-        <div className="glass-card p-8 text-center text-sm text-slate-400">
+        <div className="panel p-10 text-center text-sm text-ink-secondary">
           No collections yet. Create one above to start organizing repositories.
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-5">
           {collections.map((c) => (
-            <div key={c.id} className="glass-card p-5 space-y-4">
+            <section key={c.id} className="panel p-5 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-semibold">{c.name}</h2>
-                  {c.description && <p className="text-sm text-slate-400">{c.description}</p>}
+                <div className="space-y-1">
+                  <div className="flex items-baseline gap-2.5">
+                    <h2 className="font-display text-2xl font-normal text-ink">{c.name}</h2>
+                    <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                      {c.items.length} item{c.items.length === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  {c.description && <p className="text-sm text-ink-secondary">{c.description}</p>}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={`/api/collections/${c.id}/export/markdown`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
-                  >
-                    <Download className="w-3.5 h-3.5" /> MD
-                  </a>
-                  <a
-                    href={`/api/collections/${c.id}/export/json`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
-                  >
-                    <Download className="w-3.5 h-3.5" /> JSON
-                  </a>
-                  <a
-                    href={`/api/collections/${c.id}/export/csv`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
-                  >
-                    <Download className="w-3.5 h-3.5" /> CSV
-                  </a>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
-                    onClick={() => void handleDeleteCollection(c.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs"
-                    title="Delete collection"
+                    type="button"
+                    onClick={() => void handleExport(c.id, c.name, "markdown")}
+                    className="btn-secondary py-1.5 px-2.5 font-mono text-[11px]"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Download className="w-3 h-3" strokeWidth={1.5} /> MD
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExport(c.id, c.name, "json")}
+                    className="btn-secondary py-1.5 px-2.5 font-mono text-[11px]"
+                  >
+                    <Download className="w-3 h-3" strokeWidth={1.5} /> JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExport(c.id, c.name, "csv")}
+                    className="btn-secondary py-1.5 px-2.5 font-mono text-[11px]"
+                  >
+                    <Download className="w-3 h-3" strokeWidth={1.5} /> CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteCollection(c.id)}
+                    className="btn-ghost text-ink-muted hover:text-danger p-1.5"
+                    title="Delete collection"
+                    aria-label={`Delete collection ${c.name}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                   </button>
                 </div>
               </div>
 
-              {trackedRepos.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/70">
-                  <select
-                    value={addRepoByCol[c.id] || trackedRepos[0]?.id || ""}
-                    onChange={(e) =>
-                      setAddRepoByCol((prev) => ({ ...prev, [c.id]: Number(e.target.value) }))
-                    }
-                    className="bg-[#080B12] border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs max-w-[240px]"
-                  >
-                    {trackedRepos.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.full_name}
-                      </option>
-                    ))}
-                  </select>
+              <div className="space-y-3 pt-3 border-t border-rule">
+                <button type="button" className="btn-secondary" onClick={() =>
+                  setOpenPicker(openPicker === c.id ? null : c.id)}>
+                  <Plus className="w-3.5 h-3.5" /> {openPicker === c.id ? "Close picker" : "Add / update repository"}
+                </button>
+                {openPicker === c.id && <>
+                  <RepositoryPicker onSelect={(repo) => {
+                    setAddRepoByCol((prev) => ({ ...prev, [c.id]: repo.id }));
+                    setSelectedNames((prev) => ({ ...prev, [c.id]: repo.full_name }));
+                  }} />
+                  {selectedNames[c.id] && <p className="text-xs">Selected: {selectedNames[c.id]}</p>}
+                  <div className="flex flex-wrap items-center gap-2">
                   <input
                     value={addNoteByCol[c.id] || ""}
                     onChange={(e) =>
                       setAddNoteByCol((prev) => ({ ...prev, [c.id]: e.target.value }))
                     }
                     placeholder="Notes (saved / updated on conflict)"
-                    className="flex-1 min-w-[160px] bg-[#080B12] border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs"
+                    className="input-field flex-1 min-w-[160px] py-1.5 text-xs"
                   />
                   <button
+                    type="button"
                     onClick={() => void handleAddItem(c.id)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-xs font-medium"
+                    disabled={!addRepoByCol[c.id]}
+                    className="btn-secondary py-1.5"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add / Update
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.5} /> Add / Update
                   </button>
-                </div>
-              )}
+                  </div>
+                </>}
+              </div>
 
               {c.items.length === 0 ? (
-                <p className="text-xs text-slate-500">No repositories in this collection yet.</p>
+                <p className="font-mono text-xs text-ink-muted py-4">
+                  No repositories in this collection yet.
+                </p>
               ) : (
                 <>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="text-slate-400 border-b border-slate-800">
-                          <th className="py-2 pr-3">Repository</th>
-                          <th className="py-2 pr-3">Language</th>
-                          <th className="py-2 pr-3 text-right">Stars</th>
-                          <th className="py-2 pr-3 text-right">Forks</th>
-                          <th className="py-2 pr-3 text-right">Viral</th>
-                          <th className="py-2 pr-3">License</th>
-                          <th className="py-2 pr-3">Notes</th>
-                          <th className="py-2 text-right">Action</th>
+                        <tr className="eyebrow text-[10px] border-b border-rule">
+                          <th className="py-2.5 pr-3 font-normal">Repository</th>
+                          <th className="py-2.5 pr-3 font-normal">Language</th>
+                          <th className="py-2.5 pr-3 font-normal text-right">Stars</th>
+                          <th className="py-2.5 pr-3 font-normal text-right">Forks</th>
+                          <th className="py-2.5 pr-3 font-normal text-right">Viral</th>
+                          <th className="py-2.5 pr-3 font-normal">License</th>
+                          <th className="py-2.5 pr-3 font-normal">Notes</th>
+                          <th className="py-2.5 font-normal text-right">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/60">
+                      <tbody className="divide-y divide-rule">
                         {c.items.map((item) => (
-                          <tr key={item.repo.id}>
-                            <td className="py-2 pr-3 font-medium">
+                          <tr key={item.repo.id} className="hover:bg-subtle/40 transition-colors">
+                            <td className="py-2.5 pr-3 font-mono text-[11px]">
                               {onInspectRepo ? (
                                 <button
+                                  type="button"
                                   onClick={() => onInspectRepo(item.repo.full_name)}
-                                  className="text-indigo-300 hover:underline"
+                                  className="text-ink hover:text-accent underline decoration-rule-strong underline-offset-2"
                                 >
                                   {item.repo.full_name}
                                 </button>
@@ -350,25 +385,38 @@ export function CollectionsPage({ onInspectRepo }: Props) {
                                 item.repo.full_name
                               )}
                             </td>
-                            <td className="py-2 pr-3 text-cyan-300">{item.repo.language || "—"}</td>
-                            <td className="py-2 pr-3 text-right">{item.repo.stars.toLocaleString()}</td>
-                            <td className="py-2 pr-3 text-right">{item.repo.forks.toLocaleString()}</td>
-                            <td className="py-2 pr-3 text-right">
+                            <td className="py-2.5 pr-3 text-ink-secondary">
+                              {item.repo.language || "—"}
+                            </td>
+                            <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-ink">
+                              {item.repo.stars.toLocaleString()}
+                            </td>
+                            <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-ink-secondary">
+                              {item.repo.forks.toLocaleString()}
+                            </td>
+                            <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-accent">
                               {item.repo.viral_score
                                 ? `${item.repo.viral_score.total_score}${item.repo.viral_score.is_provisional ? "*" : ""}`
                                 : "—"}
                             </td>
-                            <td className="py-2 pr-3 text-slate-400">{item.repo.license_name || "—"}</td>
-                            <td className="py-2 pr-3 text-slate-300 max-w-[200px] truncate" title={item.notes}>
+                            <td className="py-2.5 pr-3 font-mono text-[11px] text-ink-muted">
+                              {item.repo.license_name || "—"}
+                            </td>
+                            <td
+                              className="py-2.5 pr-3 text-ink-secondary max-w-[200px] truncate"
+                              title={item.notes}
+                            >
                               {item.notes || "—"}
                             </td>
-                            <td className="py-2 text-right">
+                            <td className="py-2.5 text-right">
                               <button
+                                type="button"
                                 onClick={() => void handleRemoveItem(c.id, item.repo.id)}
-                                className="p-1 text-slate-400 hover:text-rose-400"
+                                className="p-1 text-ink-muted hover:text-danger transition-colors"
                                 title="Remove from collection"
+                                aria-label={`Remove ${item.repo.full_name}`}
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                               </button>
                             </td>
                           </tr>
@@ -379,7 +427,7 @@ export function CollectionsPage({ onInspectRepo }: Props) {
                   <CollectionViralCompare items={c.items} />
                 </>
               )}
-            </div>
+            </section>
           ))}
         </div>
       )}

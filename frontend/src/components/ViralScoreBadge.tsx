@@ -7,75 +7,88 @@ interface Props {
 export function ViralScoreBadge({ score }: Props) {
   if (!score) return null;
 
-  const color =
+  const tone =
     score.total_score >= 75
-      ? "text-emerald-400 border-emerald-500/40 bg-emerald-500/10"
+      ? {
+          text: "text-accent",
+          dot: "bg-accent",
+          border: "border-accent/40",
+        }
       : score.total_score >= 45
-      ? "text-cyan-400 border-cyan-500/40 bg-cyan-500/10"
-      : "text-indigo-300 border-indigo-500/40 bg-indigo-500/10";
+      ? {
+          text: "text-ink",
+          dot: "bg-ink",
+          border: "border-rule-strong",
+        }
+      : {
+          text: "text-ink-muted",
+          dot: "bg-ink-muted",
+          border: "border-rule",
+        };
 
   return (
     <div
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold whitespace-nowrap ${color}`}
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 border bg-canvas rounded-[2px] font-mono text-[11px] tabular-nums whitespace-nowrap shrink-0 ${tone.border} ${tone.text}`}
       title={
         score.is_provisional
           ? "Provisional score (fewer than 2 historical snapshots). Measures momentum, not code quality."
           : `Based on ${score.snapshot_count} snapshots. Measures momentum, not code quality.`
       }
     >
-      <span>Viral {score.total_score}</span>
+      <span className={`w-1.5 h-1.5 inline-block shrink-0 ${tone.dot}`} />
+      <span className="font-medium">{score.total_score}</span>
       {score.is_provisional && (
-        <span className="text-[10px] uppercase tracking-wider opacity-80">(Prov.)</span>
+        <span className="text-[9px] uppercase tracking-[0.08em] opacity-70">prov</span>
       )}
     </div>
   );
 }
 
 const MAX_POINTS: Record<string, { label: string; max: number; barClass: string }> = {
-  star_growth: { label: "Star Growth", max: 35, barClass: "bg-indigo-500" },
-  fork_progression: { label: "Fork Progression", max: 20, barClass: "bg-cyan-500" },
-  dev_activity: { label: "Dev Activity", max: 20, barClass: "bg-emerald-500" },
-  community_signals: { label: "Community Signals", max: 15, barClass: "bg-amber-500" },
-  consistency: { label: "Consistency", max: 10, barClass: "bg-violet-500" },
+  star_growth: { label: "Star Growth", max: 35, barClass: "bg-accent" },
+  fork_progression: { label: "Fork Progression", max: 20, barClass: "bg-ink" },
+  dev_activity: { label: "Dev Activity", max: 20, barClass: "bg-ink-secondary" },
+  community_signals: { label: "Community Signals", max: 15, barClass: "bg-ink-muted" },
+  consistency: { label: "Consistency", max: 10, barClass: "bg-rule-strong" },
 };
 
 export function ViralScorePanel({ score }: Props) {
   if (!score) return null;
 
   return (
-    <div className="glass-card p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-xs uppercase tracking-wider text-indigo-400 font-semibold">
-            Viral Score Breakdown ({score.total_score}/100)
+    <div className="panel p-5 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-rule">
+        <div className="space-y-1">
+          <h3 className="eyebrow">
+            Viral Score Breakdown · {score.total_score}/100
           </h3>
-          <p className="text-[11px] text-slate-400 mt-0.5">
+          <p className="text-xs text-ink-secondary">
             {score.is_provisional
               ? "Provisional score — sync again later to measure true growth across snapshots."
               : `Measured across ${score.snapshot_count} snapshots.`}{" "}
-            Popularity signals only, not code quality.
+            Momentum signals only, not code quality.
           </p>
         </div>
         <ViralScoreBadge score={score} />
       </div>
 
-      <div className="space-y-2.5">
+      <div className="space-y-3.5">
         {Object.entries(MAX_POINTS).map(([key, meta]) => {
           const val = score.breakdown[key as keyof typeof score.breakdown] ?? 0;
           const pct = Math.max(0, Math.min(100, (val / meta.max) * 100));
           return (
-            <div key={key}>
-              <div className="flex items-center justify-between text-xs mb-1">
-                <span className="text-slate-200 font-medium">{meta.label}</span>
-                <span className="text-slate-400">
+            <div key={key} className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-ink font-medium">{meta.label}</span>
+                <span className="font-mono text-[11px] text-ink-muted tabular-nums">
                   {val} / {meta.max}
                 </span>
               </div>
-              <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                <div className={`h-full rounded-full ${meta.barClass}`} style={{ width: `${pct}%` }} />
+              <div className="h-[3px] bg-subtle overflow-hidden">
+                <div className={`h-full ${meta.barClass}`} style={{ width: `${pct}%` }} />
               </div>
               {score.explanations[key] && (
-                <p className="text-[11px] text-slate-500 mt-0.5">{score.explanations[key]}</p>
+                <p className="font-mono text-[10px] text-ink-muted">{score.explanations[key]}</p>
               )}
             </div>
           );

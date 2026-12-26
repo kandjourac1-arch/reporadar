@@ -40,14 +40,22 @@ export function parseRepoFullName(input: string): { owner: string; name: string 
   return { owner: parts[0], name: parts[1] };
 }
 
-export function triggerTextDownload(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
+export function sanitizeFilename(filename: string, fallback = "download"): string {
+  const cleaned = filename.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+|[._-]+$/g, "");
+  return cleaned.slice(0, 80) || fallback;
+}
+
+export function triggerBlobDownload(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = sanitizeFilename(filename);
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function triggerTextDownload(filename: string, content: string, mimeType: string): void {
+  triggerBlobDownload(filename, new Blob([content], { type: mimeType }));
 }

@@ -19,6 +19,7 @@ def test_openapi_schema_and_core_routes():
         "/api/intelligence",
         "/api/intelligence/{owner}/{name}",
         "/api/intelligence/{owner}/{name}/export/markdown",
+        "/api/repositories/search",
         "/api/trends",
         "/api/ideas/generate",
         "/api/collections",

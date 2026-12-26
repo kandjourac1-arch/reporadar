@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { CollectionView, RepositorySummary } from "../types";
 import { RepoCard } from "../components/RepoCard";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { PageHeader } from "../components/PageHeader";
 
 interface Props {
   onInspectRepo: (fullName: string) => void;
@@ -16,6 +17,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+  const [searchScope, setSearchScope] = useState<"tracked" | "github">("tracked");
   const [language, setLanguage] = useState("");
   const [category, setCategory] = useState("");
   const [minStars, setMinStars] = useState("0");
@@ -38,26 +40,40 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
     setLoading(true);
     try {
       setError(null);
-      const params = new URLSearchParams({
-        page: String(targetPage),
-        page_size: "12",
-        sort_by: sortBy,
-      });
-      if (search.trim()) params.set("search", search.trim());
-      if (language.trim()) params.set("language", language.trim());
-      if (category.trim()) params.set("category", category.trim());
-      if (periodFilter) params.set("period", periodFilter);
       const parsedStars = Math.max(0, Number.parseInt(minStars, 10) || 0);
       const parsedForks = Math.max(0, Number.parseInt(minForks, 10) || 0);
-      if (parsedStars > 0) params.set("min_stars", String(parsedStars));
-      if (parsedForks > 0) params.set("min_forks", String(parsedForks));
 
-      const res = await api.getTrending(params);
+      let res;
+      if (searchScope === "github" && search.trim()) {
+        const params = new URLSearchParams({
+          q: search.trim(),
+          source: "all",
+          page: String(targetPage),
+          page_size: "12",
+        });
+        if (language.trim()) params.set("language", language.trim());
+        if (parsedStars > 0) params.set("min_stars", String(parsedStars));
+        if (parsedForks > 0) params.set("min_forks", String(parsedForks));
+        res = await api.searchRepositories(params);
+      } else {
+        const params = new URLSearchParams({
+          page: String(targetPage),
+          page_size: "12",
+          sort_by: sortBy,
+        });
+        if (search.trim()) params.set("search", search.trim());
+        if (language.trim()) params.set("language", language.trim());
+        if (category.trim()) params.set("category", category.trim());
+        if (periodFilter) params.set("period", periodFilter);
+        if (parsedStars > 0) params.set("min_stars", String(parsedStars));
+        if (parsedForks > 0) params.set("min_forks", String(parsedForks));
+        res = await api.getTrending(params);
+      }
       setItems(res.items);
       setTotal(res.total);
       setTotalPages(res.total_pages || 1);
-      setAvailableLanguages(res.available_languages || []);
-      setAvailableCategories(res.available_categories || []);
+      if ("available_languages" in res) setAvailableLanguages(res.available_languages || []);
+      if ("available_categories" in res) setAvailableCategories(res.available_categories || []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load trending repos");
     } finally {
@@ -67,7 +83,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
 
   useEffect(() => {
     void load(page);
-  }, [page, sortBy]);
+  }, [page, sortBy, searchScope]);
 
   useEffect(() => {
     api
@@ -86,12 +102,12 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
     setError(null);
     setNotice(null);
     try {
-      const parsedStars = Math.max(0, Number.parseInt(minStars, 10) || 50);
+      const parsedStars = Math.max(0, Number.parseInt(minStars, 10) || 0);
       const res = await api.syncTrending({
         period: syncPeriod,
         language: language.trim() || undefined,
         min_stars: parsedStars,
-        per_page: 25,
+        per_page: 20,
       });
       setNotice(res.message);
       onSyncComplete?.(res.last_synced_at);
@@ -123,53 +139,77 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Trending Radar</h1>
-          <p className="text-sm text-slate-400">{total} repositories matching local filters</p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <select
-            value={syncPeriod}
-            onChange={(e) => setSyncPeriod(e.target.value as "day" | "week" | "month")}
-            className="bg-[#111827] border border-slate-700 rounded-lg px-3 py-2 text-sm"
-            title="GitHub sync timeframe"
-          >
-            <option value="day">Sync: Today</option>
-            <option value="week">Sync: This Week</option>
-            <option value="month">Sync: This Month</option>
-          </select>
-          <button
-            onClick={() => void handleSync()}
-            disabled={syncing}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-sm font-medium"
-          >
-            <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Syncing..." : "Sync GitHub"}
-          </button>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        index="02"
+        section="Overview"
+        title="Trending Radar"
+        description={
+          <span className="font-mono text-xs text-ink-muted tabular-nums">
+            {total} repositories matching {searchScope === "github" && search.trim() ? "GitHub search" : "local filters"}
+          </span>
+        }
+        actions={
+          <>
+            <select
+              value={syncPeriod}
+              onChange={(e) => setSyncPeriod(e.target.value as "day" | "week" | "month")}
+              className="input-field py-2 text-xs font-mono"
+              title="GitHub sync timeframe"
+            >
+              <option value="day">Sync: Today</option>
+              <option value="week">Sync: This Week</option>
+              <option value="month">Sync: This Month</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => void handleSync()}
+              disabled={syncing}
+              className="btn-primary"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`}
+                strokeWidth={1.5}
+              />
+              {syncing ? "Syncing…" : "Sync GitHub"}
+            </button>
+          </>
+        }
+      />
 
       {error && <ErrorBanner message={error} onRetry={() => void load(page)} />}
-      {notice && (
-        <div className="glass-card border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-200">
-          {notice}
-        </div>
-      )}
+      {notice && <div className="notice-ok">{notice}</div>}
 
-      <div className="glass-card p-3 space-y-3">
+      <div className="panel p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <Search
+              className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-2.5"
+              strokeWidth={1.5}
+            />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleApply()}
-              placeholder="Search name, description, or topic..."
-              className="w-full bg-[#080B12] border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+              placeholder="Search name, description, or topic…"
+              className="input-field w-full pl-9"
             />
+          </div>
+          <div className="inline-flex rounded-lg border border-rule p-0.5 bg-canvas" role="group" aria-label="Search scope">
+            <button
+              type="button"
+              onClick={() => { setPage(1); setSearchScope("tracked"); }}
+              className={`px-2.5 py-1.5 rounded-md text-[11px] ${searchScope === "tracked" ? "bg-accent/[0.12] text-ink" : "text-ink-muted hover:text-ink"}`}
+            >
+              Tracked
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPage(1); setSearchScope("github"); }}
+              className={`px-2.5 py-1.5 rounded-md text-[11px] ${searchScope === "github" ? "bg-accent/[0.12] text-ink" : "text-ink-muted hover:text-ink"}`}
+            >
+              GitHub
+            </button>
           </div>
           <input
             value={language}
@@ -177,7 +217,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
             onChange={(e) => setLanguage(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleApply()}
             placeholder="Language (e.g. Python)"
-            className="bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm w-44 focus:outline-none focus:border-indigo-500"
+            className="input-field w-44"
           />
           <datalist id="reporadar-languages">
             {availableLanguages.map((lang) => (
@@ -187,7 +227,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            className="bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm"
+            className="input-field"
           >
             <option value="">All Categories</option>
             {availableCategories.map((cat) => (
@@ -198,11 +238,11 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-rule">
           <select
             value={periodFilter}
             onChange={(e) => setPeriodFilter(e.target.value as "" | "day" | "week" | "month")}
-            className="bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm"
+            className="input-field text-xs"
           >
             <option value="">Activity: Any time</option>
             <option value="day">Active: Today</option>
@@ -216,7 +256,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
             onChange={(e) => setMinStars(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleApply()}
             placeholder="Min stars"
-            className="bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm w-28"
+            className="input-field text-xs w-28 font-mono tabular-nums"
             title="Minimum stars"
           />
           <input
@@ -226,13 +266,16 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
             onChange={(e) => setMinForks(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleApply()}
             placeholder="Min forks"
-            className="bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm w-28"
+            className="input-field text-xs w-28 font-mono tabular-nums"
             title="Minimum forks"
           />
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as "stars" | "forks" | "viral" | "updated")}
-            className="bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm"
+            onChange={(e) => {
+              setPage(1);
+              setSortBy(e.target.value as "stars" | "forks" | "viral" | "updated");
+            }}
+            className="input-field text-xs"
           >
             <option value="stars">Sort: Stars</option>
             <option value="viral">Sort: Viral Score</option>
@@ -240,29 +283,37 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
             <option value="updated">Sort: Recently Pushed</option>
           </select>
           <button
+            type="button"
             onClick={handleApply}
-            className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-medium ml-auto"
+            className="btn-secondary ml-auto"
           >
             Apply Filters
           </button>
         </div>
+        {searchScope === "github" && search.trim() && (
+          <p className="font-mono text-[10px] text-ink-muted pt-1">
+            GitHub search is sorted by stars. Results are cached in the local index for later analysis.
+          </p>
+        )}
       </div>
 
       {saveTarget && (
-        <div className="glass-card border-indigo-500/50 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold">
-              Save <span className="text-indigo-300">{saveTarget.full_name}</span> to Collection
+        <div className="panel border-l-2 border-l-accent p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-mono text-ink">
+              Save <span className="text-accent font-medium">{saveTarget.full_name}</span> to
+              collection
             </h3>
             <button
+              type="button"
               onClick={() => setSaveTarget(null)}
-              className="text-xs text-slate-400 hover:text-slate-100"
+              className="btn-ghost py-1 px-2 text-[11px]"
             >
               Cancel
             </button>
           </div>
           {collections.length === 0 ? (
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-ink-muted">
               No collections yet. Create one in the Collections tab first.
             </p>
           ) : (
@@ -270,7 +321,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
               <select
                 value={selectedCollectionId}
                 onChange={(e) => setSelectedCollectionId(Number(e.target.value))}
-                className="bg-[#080B12] border border-slate-800 rounded-lg px-3 py-1.5 text-sm"
+                className="input-field text-xs"
               >
                 {collections.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -281,12 +332,13 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
               <input
                 value={saveNotes}
                 onChange={(e) => setSaveNotes(e.target.value)}
-                placeholder="Optional note..."
-                className="flex-1 min-w-[180px] bg-[#080B12] border border-slate-800 rounded-lg px-3 py-1.5 text-sm"
+                placeholder="Optional note…"
+                className="input-field flex-1 min-w-[180px] text-xs"
               />
               <button
+                type="button"
                 onClick={() => void handleConfirmSave()}
-                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium"
+                className="btn-primary py-1.5"
               >
                 Save
               </button>
@@ -296,13 +348,13 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       )}
 
       {loading ? (
-        <div className="glass-card p-10 text-center text-sm text-slate-400">
-          Loading repositories...
+        <div className="py-16 font-mono text-xs text-ink-muted text-center border-b border-rule">
+          Loading repositories…
         </div>
       ) : items.length === 0 ? (
-        <div className="glass-card p-10 text-center text-sm text-slate-400">
-          No repositories match your filters. Try adjusting them or clicking{" "}
-          <strong>Sync GitHub</strong>.
+        <div className="panel p-10 text-center text-sm text-ink-secondary">
+          No repositories match your filters. Try adjusting them or select{" "}
+          <strong className="text-ink">Sync GitHub</strong>.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -318,23 +370,25 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       )}
 
       {total > 12 && (
-        <div className="flex items-center justify-center gap-3 pt-2">
+        <div className="flex items-center justify-between pt-5 border-t border-rule">
           <button
+            type="button"
             disabled={page <= 1}
             onClick={() => setPage((p) => p - 1)}
-            className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-sm"
+            className="btn-secondary"
           >
-            Previous
+            ← Previous
           </button>
-          <span className="text-sm text-slate-400">
-            Page {page} of {totalPages}
+          <span className="font-mono text-xs text-ink-muted tabular-nums">
+            Page {page} / {totalPages}
           </span>
           <button
+            type="button"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => p + 1)}
-            className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-sm"
+            className="btn-secondary"
           >
-            Next
+            Next →
           </button>
         </div>
       )}

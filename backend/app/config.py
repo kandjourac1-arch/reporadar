@@ -3,6 +3,7 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+INSECURE_DEFAULT_AUTH_SECRET = "dev-only-change-me-in-production"
 
 
 class Settings(BaseSettings):
@@ -31,8 +32,9 @@ class Settings(BaseSettings):
 
     # Multi-user auth (optional in local-first mode; set AUTH_REQUIRED=true for SaaS)
     auth_required: bool = False
-    auth_secret: str = "dev-only-change-me-in-production"
+    auth_secret: str = ""
     auth_token_ttl_hours: int = 72
+    webhook_max_body_bytes: int = 1_048_576
 
     # Background auto-sync scheduler (keeps Viral Score snapshots updated 24/7 in cloud)
     auto_sync_enabled: bool = False
@@ -74,6 +76,26 @@ class Settings(BaseSettings):
     @classmethod
     def strip_trailing_slash(cls, value: object) -> str:
         return str(value).strip().rstrip("/")
+
+    @field_validator("cors_origins", mode="after")
+    @classmethod
+    def sanitize_cors_origins(cls, origins: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for origin in origins:
+            norm = str(origin).strip().rstrip("/")
+            if norm and norm != "*":
+                cleaned.append(norm)
+        return cleaned
+
+    @field_validator("auth_token_ttl_hours", mode="after")
+    @classmethod
+    def bound_token_ttl(cls, value: int) -> int:
+        return max(1, min(int(value), 720))
+
+    @field_validator("webhook_max_body_bytes", mode="after")
+    @classmethod
+    def bound_webhook_size(cls, value: int) -> int:
+        return max(1024, min(int(value), 10_485_760))
 
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_DIR / ".env"),

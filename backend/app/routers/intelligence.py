@@ -1,7 +1,8 @@
-import re
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from app.schemas import IntelligenceReport, SavedAnalysisSummary
+from app.schemas import IntelligenceReport, SavedAnalysisSummary, UserProfile
+from app.services.auth import get_current_user
+from app.services.billing import require_feature
 from app.services.github_client import GitHubAPIError, GitHubClient, validate_repo_segment
 from app.services.intelligence import (
     analyze_repository,
@@ -9,16 +10,16 @@ from app.services.intelligence import (
     list_cached_analyses,
 )
 from app.services.repo_store import get_repository_by_full_name, upsert_repository
+from app.services.security import safe_filename
 
 router = APIRouter(prefix="/api/intelligence", tags=["Intelligence"])
 
 
-def _safe_filename(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "report"
-
-
 @router.get("", response_model=list[SavedAnalysisSummary])
-def list_saved_analyses(limit: int = Query(default=30, ge=1, le=100)) -> list[SavedAnalysisSummary]:
+def list_saved_analyses(
+    limit: int = Query(default=30, ge=1, le=100),
+    _: UserProfile = Depends(get_current_user),
+) -> list[SavedAnalysisSummary]:
     return list_cached_analyses(limit=limit)
 
 
@@ -28,7 +29,10 @@ async def get_repo_intelligence(
     name: str,
     refresh: bool = Query(default=False),
     use_ollama: bool = Query(default=False),
+    user: UserProfile = Depends(get_current_user),
 ) -> IntelligenceReport:
+    if use_ollama:
+        require_feature("ollama_enrichment", "Ollama AI enrichment", workspace_id=user.workspace_id)
     try:
         clean_owner = validate_repo_segment(owner, "owner")
         clean_name = validate_repo_segment(name, "repository name")
@@ -65,7 +69,11 @@ async def get_repo_intelligence(
 
 
 @router.get("/{owner}/{name}/export/markdown", response_class=PlainTextResponse)
-def export_intelligence_markdown(owner: str, name: str) -> PlainTextResponse:
+def export_intelligence_markdown(
+    owner: str,
+    name: str,
+    _: UserProfile = Depends(get_current_user),
+) -> PlainTextResponse:
     try:
         clean_owner = validate_repo_segment(owner, "owner")
         clean_name = validate_repo_segment(name, "repository name")
@@ -102,8 +110,11 @@ def export_intelligence_markdown(owner: str, name: str) -> PlainTextResponse:
             lines.append(f"- {w}")
         lines.append("")
 
-    filename = f"reporadar-{_safe_filename(report.repo.full_name)}.md"
+    filename = f"reporadar-{safe_filename(report.repo.full_name, fallback='report')}.md"
     return PlainTextResponse(
         content="\n".join(lines),
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )

@@ -176,6 +176,35 @@ def test_snapshot_retention_purge_preserves_latest():
         _cleanup_temp_db(prev, db_path)
 
 
+def test_repository_search_caches_github_results_and_supports_tracked_scope():
+    prev, db_path = _setup_temp_db()
+    try:
+        fake_items = [_raw_repo(501, "acme/project-search", 2400, 210)]
+        with patch(
+            "app.routers.repositories.GitHubClient.search_repositories",
+            new=AsyncMock(return_value=(fake_items, 1, {"rate_limit_remaining": 48})),
+        ) as mock_search:
+            client = TestClient(app)
+            remote = client.get(
+                "/api/repositories/search",
+                params={"q": "project search", "page_size": 8},
+            )
+            assert remote.status_code == 200
+            assert remote.json()["items"][0]["full_name"] == "acme/project-search"
+            assert remote.json()["rate_limit_remaining"] == 48
+            assert mock_search.call_count == 1
+
+            tracked = client.get(
+                "/api/repositories/search",
+                params={"q": "project-search", "source": "tracked"},
+            )
+            assert tracked.status_code == 200
+            assert tracked.json()["total"] == 1
+            assert tracked.json()["items"][0]["id"] == 501
+    finally:
+        _cleanup_temp_db(prev, db_path)
+
+
 def test_viral_score_global_pagination():
     prev, db_path = _setup_temp_db()
     try:

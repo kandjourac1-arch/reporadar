@@ -1,27 +1,43 @@
 import csv
 import io
-import re
 import sqlite3
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from app.config import settings
 from app.db import get_db
-from app.schemas import CollectionCreate, CollectionItemAdd, CollectionItemView, CollectionView
-from app.services.billing import require_feature, require_limit
+from app.schemas import (
+    CollectionCreate,
+    CollectionItemAdd,
+    CollectionItemView,
+    CollectionView,
+    UserProfile,
+)
+from app.services.auth import get_current_user
+from app.services.billing import get_effective_entitlements, get_effective_plan_key, require_feature
 from app.services.repo_store import get_repositories_by_ids, get_repository_by_id, utc_now_iso
+from app.services.security import csv_safe, escape_md_text, safe_filename, sanitize_http_url
 
 router = APIRouter(prefix="/api/collections", tags=["Collections"])
 
 
-def _safe_filename(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "collection"
-
-
-@router.get("", response_model=list[CollectionView])
-def list_collections() -> list[CollectionView]:
+def _list_workspace_collections(workspace_id: str) -> list[CollectionView]:
     with get_db() as conn:
-        cols = conn.execute("SELECT * FROM collections ORDER BY id DESC").fetchall()
+        cols = conn.execute(
+            "SELECT * FROM collections WHERE workspace_id = ? ORDER BY id DESC",
+            (workspace_id,),
+        ).fetchall()
+        if not cols:
+            return []
+        col_ids = [int(c["id"]) for c in cols]
+        placeholders = ",".join("?" for _ in col_ids)
         all_item_rows = conn.execute(
-            "SELECT collection_id, repo_id, notes, added_at FROM collection_items ORDER BY added_at DESC, id DESC"
+            f"""
+            SELECT collection_id, repo_id, notes, added_at
+            FROM collection_items
+            WHERE collection_id IN ({placeholders})
+            ORDER BY added_at DESC, id DESC
+            """,
+            col_ids,
         ).fetchall()
 
     repo_ids = [int(r["repo_id"]) for r in all_item_rows]
@@ -47,17 +63,39 @@ def list_collections() -> list[CollectionView]:
     ]
 
 
+@router.get("", response_model=list[CollectionView])
+def list_collections(user: UserProfile = Depends(get_current_user)) -> list[CollectionView]:
+    return _list_workspace_collections(user.workspace_id)
+
+
 @router.post("", response_model=CollectionView, status_code=201)
-def create_collection(req: CollectionCreate) -> CollectionView:
+def create_collection(
+    req: CollectionCreate,
+    user: UserProfile = Depends(get_current_user),
+) -> CollectionView:
     now = utc_now_iso()
-    with get_db() as conn:
-        count = int(conn.execute("SELECT COUNT(*) FROM collections").fetchone()[0])
-    require_limit("max_collections", count, attempted_add=1)
+    _, limits = get_effective_entitlements(workspace_id=user.workspace_id)
+    plan_key = get_effective_plan_key(workspace_id=user.workspace_id)
     try:
         with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            count = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM collections WHERE workspace_id = ?",
+                    (user.workspace_id,),
+                ).fetchone()[0]
+            )
+            if settings.enforce_plans and count + 1 > limits.max_collections:
+                raise HTTPException(
+                    status_code=402,
+                    detail=(
+                        f"Plan limit reached ({count}/{limits.max_collections} for 'max_collections' on {plan_key.title()} plan). "
+                        "Upgrade in Plans & Billing to increase limits."
+                    ),
+                )
             cur = conn.execute(
-                "INSERT INTO collections (name, description, created_at) VALUES (?, ?, ?)",
-                (req.name, req.description, now),
+                "INSERT INTO collections (workspace_id, name, description, created_at) VALUES (?, ?, ?, ?)",
+                (user.workspace_id, req.name, req.description, now),
             )
             cid = int(cur.lastrowid)
     except sqlite3.IntegrityError as exc:
@@ -67,22 +105,35 @@ def create_collection(req: CollectionCreate) -> CollectionView:
 
 
 @router.delete("/{collection_id}")
-def delete_collection(collection_id: int) -> dict:
+def delete_collection(
+    collection_id: int,
+    user: UserProfile = Depends(get_current_user),
+) -> dict:
     with get_db() as conn:
-        cur = conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+        cur = conn.execute(
+            "DELETE FROM collections WHERE id = ? AND workspace_id = ?",
+            (collection_id, user.workspace_id),
+        )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Collection not found")
     return {"status": "ok"}
 
 
 @router.post("/{collection_id}/items", status_code=201)
-def add_item(collection_id: int, req: CollectionItemAdd) -> dict:
+def add_item(
+    collection_id: int,
+    req: CollectionItemAdd,
+    user: UserProfile = Depends(get_current_user),
+) -> dict:
     repo = get_repository_by_id(req.repo_id)
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
     now = utc_now_iso()
     with get_db() as conn:
-        col = conn.execute("SELECT id FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        col = conn.execute(
+            "SELECT id FROM collections WHERE id = ? AND workspace_id = ?",
+            (collection_id, user.workspace_id),
+        ).fetchone()
         if not col:
             raise HTTPException(status_code=404, detail="Collection not found")
         conn.execute(
@@ -97,9 +148,16 @@ def add_item(collection_id: int, req: CollectionItemAdd) -> dict:
 
 
 @router.delete("/{collection_id}/items/{repo_id}")
-def remove_item(collection_id: int, repo_id: int) -> dict:
+def remove_item(
+    collection_id: int,
+    repo_id: int,
+    user: UserProfile = Depends(get_current_user),
+) -> dict:
     with get_db() as conn:
-        col = conn.execute("SELECT id FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        col = conn.execute(
+            "SELECT id FROM collections WHERE id = ? AND workspace_id = ?",
+            (collection_id, user.workspace_id),
+        ).fetchone()
         if not col:
             raise HTTPException(status_code=404, detail="Collection not found")
         conn.execute(
@@ -109,17 +167,20 @@ def remove_item(collection_id: int, repo_id: int) -> dict:
     return {"status": "ok"}
 
 
-def _get_collection_or_404(collection_id: int) -> CollectionView:
-    for col in list_collections():
+def _get_collection_or_404(collection_id: int, workspace_id: str) -> CollectionView:
+    for col in _list_workspace_collections(workspace_id):
         if col.id == collection_id:
             return col
     raise HTTPException(status_code=404, detail="Collection not found")
 
 
 @router.get("/{collection_id}/export/markdown", response_class=PlainTextResponse)
-def export_markdown(collection_id: int) -> PlainTextResponse:
-    col = _get_collection_or_404(collection_id)
-    lines = [f"# {col.name}", ""]
+def export_markdown(
+    collection_id: int,
+    user: UserProfile = Depends(get_current_user),
+) -> PlainTextResponse:
+    col = _get_collection_or_404(collection_id, user.workspace_id)
+    lines = [f"# {escape_md_text(col.name)}", ""]
     if col.description:
         lines.extend([col.description, ""])
     lines.extend([f"Exported from REPORADAR ({len(col.items)} repositories).", ""])
@@ -127,7 +188,9 @@ def export_markdown(collection_id: int) -> PlainTextResponse:
         r = item.repo
         score = r.viral_score.total_score if r.viral_score else 0
         prov = " (provisional)" if (r.viral_score and r.viral_score.is_provisional) else ""
-        lines.append(f"## [{r.full_name}]({r.html_url})")
+        safe_url = sanitize_http_url(r.html_url)
+        label = escape_md_text(r.full_name)
+        lines.append(f"## [{label}]({safe_url})" if safe_url else f"## {label}")
         lines.append(
             f"- **Stars**: {r.stars:,} | **Forks**: {r.forks:,} | **Viral Score**: {score}/100{prov}"
         )
@@ -137,35 +200,39 @@ def export_markdown(collection_id: int) -> PlainTextResponse:
         if item.notes:
             lines.append(f"- **Notes**: {item.notes}")
         lines.append("")
-    filename = f"reporadar-{_safe_filename(col.name)}.md"
+    filename = f"reporadar-{safe_filename(col.name, fallback='collection')}.md"
     return PlainTextResponse(
         content="\n".join(lines),
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
 @router.get("/{collection_id}/export/json")
-def export_json(collection_id: int) -> JSONResponse:
-    col = _get_collection_or_404(collection_id)
-    filename = f"reporadar-{_safe_filename(col.name)}.json"
+def export_json(
+    collection_id: int,
+    user: UserProfile = Depends(get_current_user),
+) -> JSONResponse:
+    col = _get_collection_or_404(collection_id, user.workspace_id)
+    filename = f"reporadar-{safe_filename(col.name, fallback='collection')}.json"
     return JSONResponse(
         content=col.model_dump(),
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
-def _csv_safe(value: object) -> str:
-    text = "" if value is None else str(value)
-    # Mitigate CSV formula injection in spreadsheet tools
-    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + text
-    return text
-
-
 @router.get("/{collection_id}/export/csv")
-def export_csv(collection_id: int) -> Response:
-    require_feature("csv_export", "CSV collection export")
-    col = _get_collection_or_404(collection_id)
+def export_csv(
+    collection_id: int,
+    user: UserProfile = Depends(get_current_user),
+) -> Response:
+    require_feature("csv_export", "CSV collection export", workspace_id=user.workspace_id)
+    col = _get_collection_or_404(collection_id, user.workspace_id)
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
@@ -187,22 +254,25 @@ def export_csv(collection_id: int) -> Response:
         r = item.repo
         writer.writerow(
             [
-                _csv_safe(r.full_name),
-                _csv_safe(r.language or ""),
+                csv_safe(r.full_name),
+                csv_safe(r.language or ""),
                 r.stars,
                 r.forks,
                 r.open_issues,
                 r.viral_score.total_score if r.viral_score else "",
                 r.viral_score.is_provisional if r.viral_score else "",
-                _csv_safe(r.license_name or ""),
-                _csv_safe(r.html_url),
-                _csv_safe(item.notes),
-                _csv_safe(item.added_at),
+                csv_safe(r.license_name or ""),
+                csv_safe(sanitize_http_url(r.html_url) or ""),
+                csv_safe(item.notes),
+                csv_safe(item.added_at),
             ]
         )
-    filename = f"reporadar-{_safe_filename(col.name)}.csv"
+    filename = f"reporadar-{safe_filename(col.name, fallback='collection')}.csv"
     return Response(
         content=buf.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )

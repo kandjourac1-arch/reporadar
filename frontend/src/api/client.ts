@@ -9,6 +9,7 @@ import type {
   IdeaProposal,
   IntelligenceReport,
   OllamaCheckResult,
+  RepositorySearchResponse,
   SavedAnalysisSummary,
   SavedDigestSummary,
   SettingsStatus,
@@ -20,6 +21,8 @@ import type {
   TrendingResponse,
   UserProfile,
 } from "../types";
+
+import { triggerBlobDownload } from "../utils/format";
 
 const TOKEN_STORAGE_KEY = "reporadar_token";
 
@@ -43,14 +46,61 @@ export function setAuthToken(token: string | null): void {
   }
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+function authHeaders(url: string, extra?: HeadersInit): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (extra) {
+    new Headers(extra).forEach((value, key) => {
+      headers[key] = value;
+    });
+  }
   const token = getAuthToken();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options?.headers as Record<string, string> | undefined),
-  };
-  if (token) {
+  // Only attach bearer token to same-origin relative API endpoints
+  if (token && url.startsWith("/api/")) {
     headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+function extractErrorMessage(body: unknown, status: number): string {
+  if (body && typeof body === "object" && "detail" in body) {
+    const detail = (body as { detail?: unknown }).detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      return detail
+        .map((d: { msg?: string }) => d.msg || "Validation error")
+        .join("; ");
+    }
+  }
+  return `Request failed (${status})`;
+}
+
+export async function downloadAuthenticated(url: string, fallbackFilename: string): Promise<void> {
+  if (!url.startsWith("/api/")) {
+    throw new Error("Refusing to download from an unexpected endpoint.");
+  }
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: authHeaders(url) });
+  } catch {
+    throw new Error(
+      "Cannot reach REPORADAR backend (http://127.0.0.1:8000). Verify start-backend.bat is running."
+    );
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(extractErrorMessage(body, res.status));
+  }
+  const disposition = res.headers.get("content-disposition") || "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const rawName = match?.[1] || fallbackFilename;
+  const blob = await res.blob();
+  triggerBlobDownload(rawName, blob);
+}
+
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const headers = authHeaders(url, options?.headers);
+  if (options?.body !== undefined && !("Content-Type" in headers) && !("content-type" in headers)) {
+    headers["Content-Type"] = "application/json";
   }
   let res: Response;
   try {
@@ -65,13 +115,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({ detail: res.statusText }));
-    const message =
-      typeof body.detail === "string"
-        ? body.detail
-        : Array.isArray(body.detail)
-        ? body.detail.map((d: { msg?: string }) => d.msg || "Validation error").join("; ")
-        : `Request failed (${res.status})`;
-    throw new Error(message);
+    throw new Error(extractErrorMessage(body, res.status));
   }
   return res.json() as Promise<T>;
 }
@@ -80,6 +124,8 @@ export const api = {
   getDashboard: () => request<DashboardStats>("/api/dashboard"),
   getTrending: (params: URLSearchParams) =>
     request<TrendingResponse>(`/api/trending?${params.toString()}`),
+  searchRepositories: (params: URLSearchParams) =>
+    request<RepositorySearchResponse>(`/api/repositories/search?${params.toString()}`),
   getRepoSnapshots: (repoId: number) =>
     request<SnapshotPoint[]>(`/api/trending/${repoId}/snapshots`),
   syncTrending: (payload: {

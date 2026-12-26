@@ -1,11 +1,22 @@
 services:
   backend:
     build: ./backend
-    env_file:
-      - .env.example
+    # Create a real .env (copied from .env.example) and pass it here for production SaaS deployments.
+    # Never load .env.example directly as it intentionally omits real secrets.
     environment:
       - DATABASE_PATH=/data/reporadar.db
       - CORS_ORIGINS=["http://localhost:8080","http://127.0.0.1:8080"]
+      - AUTH_REQUIRED=${AUTH_REQUIRED:-false}
+      - AUTH_SECRET=${AUTH_SECRET:-}
+      - ENFORCE_PLANS=${ENFORCE_PLANS:-false}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - BILLING_PROVIDER=${BILLING_PROVIDER:-none}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
+      - LEMON_SQUEEZY_WEBHOOK_SECRET=${LEMON_SQUEEZY_WEBHOOK_SECRET:-}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     volumes:
       - reporadar_data:/data
     restart: unless-stopped
@@ -13,7 +24,11 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "8080:80"
+      - "8080:8080"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     depends_on:
       - backend
     restart: unless-stopped

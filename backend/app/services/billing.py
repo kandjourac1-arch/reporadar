@@ -1,10 +1,10 @@
 import hashlib
 import hmac
 import json
+import re
 import sqlite3
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 from fastapi import HTTPException
 
@@ -19,11 +19,13 @@ from app.schemas import (
     SubscriptionState,
 )
 from app.services.repo_store import utc_now_iso
+from app.services.security import sanitize_http_url
 
 DEFAULT_WORKSPACE_ID = "default"
 STRIPE_TOLERANCE_SECONDS = 300
 VALID_PLANS = ("free", "pro", "team")
 ACTIVE_SUBSCRIPTION_STATUSES = ("active", "trialing")
+_WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 PLAN_DEFINITIONS: dict[str, dict] = {
     "free": {
@@ -117,16 +119,32 @@ PLAN_DEFINITIONS: dict[str, dict] = {
 }
 
 
-def sanitize_http_url(url: str | None) -> str | None:
-    if not url:
-        return None
-    cleaned = url.strip()
-    if not cleaned:
-        return None
-    parsed = urlparse(cleaned)
-    if parsed.scheme in ("http", "https") and parsed.netloc:
-        return cleaned
-    return None
+def _resolve_webhook_workspace(
+    metadata: object,
+    external_subscription_id: str | None = None,
+    external_customer_id: str | None = None,
+) -> str:
+    if isinstance(metadata, dict):
+        raw_wid = metadata.get("workspace_id")
+        if isinstance(raw_wid, str) and _WORKSPACE_ID_RE.match(raw_wid.strip()):
+            return raw_wid.strip()
+    if external_subscription_id:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT workspace_id FROM workspace_billing WHERE external_subscription_id = ? LIMIT 1",
+                (external_subscription_id,),
+            ).fetchone()
+            if row:
+                return str(row["workspace_id"])
+    if external_customer_id:
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT workspace_id FROM workspace_billing WHERE external_customer_id = ? LIMIT 1",
+                (external_customer_id,),
+            ).fetchone()
+            if row:
+                return str(row["workspace_id"])
+    return DEFAULT_WORKSPACE_ID
 
 
 def is_simulation_allowed() -> bool:
@@ -173,17 +191,30 @@ def get_subscription_state(workspace_id: str = DEFAULT_WORKSPACE_ID) -> Subscrip
     )
 
 
-def get_effective_plan_key(sub: SubscriptionState | None = None) -> str:
-    state = sub or get_subscription_state()
+def get_effective_plan_key(
+    sub: SubscriptionState | None = None,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> str:
+    state = sub or get_subscription_state(workspace_id)
     if state.status not in ACTIVE_SUBSCRIPTION_STATUSES:
         return "free"
     return state.plan if state.plan in VALID_PLANS else "free"
 
 
-def get_usage() -> BillingUsage:
+def get_usage(workspace_id: str = DEFAULT_WORKSPACE_ID) -> BillingUsage:
     with get_db() as conn:
-        collections = int(conn.execute("SELECT COUNT(*) FROM collections").fetchone()[0])
-        digests = int(conn.execute("SELECT COUNT(*) FROM digests").fetchone()[0])
+        collections = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM collections WHERE workspace_id = ?",
+                (workspace_id,),
+            ).fetchone()[0]
+        )
+        digests = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM digests WHERE workspace_id = ?",
+                (workspace_id,),
+            ).fetchone()[0]
+        )
         repos = int(conn.execute("SELECT COUNT(*) FROM repositories").fetchone()[0])
         analyses = int(conn.execute("SELECT COUNT(*) FROM repo_analyses").fetchone()[0])
     return BillingUsage(
@@ -194,24 +225,31 @@ def get_usage() -> BillingUsage:
     )
 
 
-def get_effective_entitlements(sub: SubscriptionState | None = None) -> tuple[dict[str, bool], PlanLimits]:
+def get_effective_entitlements(
+    sub: SubscriptionState | None = None,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> tuple[dict[str, bool], PlanLimits]:
     if not settings.enforce_plans:
         top = PLAN_DEFINITIONS["team"]
         return dict(top["feature_flags"]), PlanLimits(**top["limits"])
-    plan_key = get_effective_plan_key(sub)
+    plan_key = get_effective_plan_key(sub, workspace_id=workspace_id)
     spec = PLAN_DEFINITIONS[plan_key]
     return dict(spec["feature_flags"]), PlanLimits(**spec["limits"])
 
 
-def has_feature(feature_key: str) -> bool:
-    flags, _ = get_effective_entitlements()
+def has_feature(feature_key: str, workspace_id: str = DEFAULT_WORKSPACE_ID) -> bool:
+    flags, _ = get_effective_entitlements(workspace_id=workspace_id)
     return bool(flags.get(feature_key, False))
 
 
-def require_feature(feature_key: str, label: str | None = None) -> None:
+def require_feature(
+    feature_key: str,
+    label: str | None = None,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> None:
     if not settings.enforce_plans:
         return
-    flags, _ = get_effective_entitlements()
+    flags, _ = get_effective_entitlements(workspace_id=workspace_id)
     if not flags.get(feature_key, False):
         display = label or feature_key.replace("_", " ")
         raise HTTPException(
@@ -223,13 +261,18 @@ def require_feature(feature_key: str, label: str | None = None) -> None:
         )
 
 
-def require_limit(limit_key: str, current_count: int, attempted_add: int = 1) -> None:
+def require_limit(
+    limit_key: str,
+    current_count: int,
+    attempted_add: int = 1,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> None:
     if not settings.enforce_plans:
         return
-    _, limits = get_effective_entitlements()
+    _, limits = get_effective_entitlements(workspace_id=workspace_id)
     max_allowed = int(getattr(limits, limit_key))
     if current_count + attempted_add > max_allowed:
-        plan_key = get_effective_plan_key()
+        plan_key = get_effective_plan_key(workspace_id=workspace_id)
         raise HTTPException(
             status_code=402,
             detail=(
@@ -261,10 +304,14 @@ def _checkout_url_for_plan(plan_key: str) -> str | None:
     return None
 
 
-def get_billing_overview() -> BillingOverview:
-    sub = get_subscription_state()
-    flags, limits = get_effective_entitlements(sub)
-    usage = get_usage()
+def get_billing_overview(
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    include_events: bool = True,
+) -> BillingOverview:
+    sub = get_subscription_state(workspace_id)
+    flags, limits = get_effective_entitlements(sub, workspace_id=workspace_id)
+    usage = get_usage(workspace_id)
     plans = [
         PlanDefinition(
             key=spec["key"],
@@ -291,7 +338,7 @@ def get_billing_overview() -> BillingOverview:
         effective_limits=limits,
         usage=usage,
         plans=plans,
-        recent_events=list_billing_events(limit=15),
+        recent_events=list_billing_events(limit=15) if include_events else [],
     )
 
 
@@ -392,18 +439,25 @@ def verify_stripe_signature(payload: bytes, sig_header: str, secret: str, tolera
 
     signed_payload = f"{timestamp}.".encode("utf-8") + payload
     expected = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
-    return any(hmac.compare_digest(expected, sig) for sig in signatures)
+    return any(hmac.compare_digest(expected, sig.lower()) for sig in signatures)
 
 
 def _map_stripe_price_to_plan(price_id: str | None, fallback_plan: str | None = None) -> str:
-    if fallback_plan and fallback_plan.lower() in VALID_PLANS:
-        return fallback_plan.lower()
+    # Always prioritize verified price IDs over user-modifiable metadata; fail closed to free.
     if price_id:
         if settings.stripe_price_team and price_id == settings.stripe_price_team:
             return "team"
         if settings.stripe_price_pro and price_id == settings.stripe_price_pro:
             return "pro"
-    return "pro"
+        return "free"
+    if (
+        not settings.stripe_price_pro
+        and not settings.stripe_price_team
+        and fallback_plan
+        and fallback_plan.lower() in VALID_PLANS
+    ):
+        return fallback_plan.lower()
+    return "free"
 
 
 def process_stripe_webhook(payload: bytes, sig_header: str) -> dict:
@@ -419,64 +473,86 @@ def process_stripe_webhook(payload: bytes, sig_header: str) -> dict:
         event = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+    if not isinstance(event, dict):
+        raise HTTPException(status_code=400, detail="Invalid Stripe event structure.")
 
-    event_id = str(event.get("id") or "")
-    event_type = str(event.get("type") or "")
-    obj = ((event.get("data") or {}).get("object") or {})
+    event_id = str(event.get("id") or "").strip()
+    event_type = str(event.get("type") or "").strip()
+    data_field = event.get("data")
+    obj = data_field.get("object") if isinstance(data_field, dict) else {}
+    if not isinstance(obj, dict):
+        obj = {}
     if not event_id or not event_type:
         raise HTTPException(status_code=400, detail="Missing Stripe event id or type.")
 
     summary = f"{event_type}"
-    metadata = obj.get("metadata") or {}
-    meta_plan = metadata.get("plan") if isinstance(metadata, dict) else None
-    customer_email = obj.get("customer_email") or (obj.get("customer_details") or {}).get("email")
-    customer_id = obj.get("customer")
+    metadata = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+    meta_plan = metadata.get("plan")
+    customer_email = obj.get("customer_email") or (
+        obj.get("customer_details").get("email") if isinstance(obj.get("customer_details"), dict) else None
+    )
+    customer_id = str(obj.get("customer")) if obj.get("customer") else None
+    sub_id = (
+        str(obj.get("subscription"))
+        if event_type == "checkout.session.completed" and obj.get("subscription")
+        else str(obj.get("id")) if obj.get("id") else None
+    )
+    workspace_id = _resolve_webhook_workspace(metadata, sub_id, customer_id)
 
     if not _record_event_if_new("stripe", event_id, event_type, "processed", summary):
         return {"status": "duplicate", "event_id": event_id}
 
     if event_type == "checkout.session.completed":
-        plan = _map_stripe_price_to_plan(None, meta_plan)
+        plan = _map_stripe_price_to_plan(None, meta_plan if isinstance(meta_plan, str) else None)
         update_subscription(
+            workspace_id=workspace_id,
             plan=plan,
             status="active",
             provider="stripe",
-            customer_email=customer_email,
-            external_customer_id=str(customer_id) if customer_id else None,
-            external_subscription_id=str(obj.get("subscription")) if obj.get("subscription") else None,
+            customer_email=str(customer_email) if customer_email else None,
+            external_customer_id=customer_id,
+            external_subscription_id=sub_id,
         )
     elif event_type in ("customer.subscription.created", "customer.subscription.updated"):
-        items = ((obj.get("items") or {}).get("data") or [])
-        price_id = ((items[0].get("price") or {}).get("id")) if items and isinstance(items[0], dict) else None
-        plan = _map_stripe_price_to_plan(price_id, meta_plan)
+        items_obj = obj.get("items")
+        items = items_obj.get("data") if isinstance(items_obj, dict) and isinstance(items_obj.get("data"), list) else []
+        price_obj = items[0].get("price") if items and isinstance(items[0], dict) else None
+        price_id = price_obj.get("id") if isinstance(price_obj, dict) else None
+        plan = _map_stripe_price_to_plan(
+            str(price_id) if price_id else None,
+            meta_plan if isinstance(meta_plan, str) else None,
+        )
         status = str(obj.get("status") or "active")
         update_subscription(
+            workspace_id=workspace_id,
             plan=plan,
             status=status,
             provider="stripe",
-            customer_email=customer_email,
-            external_customer_id=str(customer_id) if customer_id else None,
-            external_subscription_id=str(obj.get("id")) if obj.get("id") else None,
+            customer_email=str(customer_email) if customer_email else None,
+            external_customer_id=customer_id,
+            external_subscription_id=sub_id,
             current_period_end=_unix_to_iso(obj.get("current_period_end")),
             cancel_at_period_end=bool(obj.get("cancel_at_period_end", False)),
         )
     elif event_type == "customer.subscription.deleted":
         update_subscription(
+            workspace_id=workspace_id,
             plan="free",
             status="canceled",
             provider="stripe",
-            external_customer_id=str(customer_id) if customer_id else None,
-            external_subscription_id=str(obj.get("id")) if obj.get("id") else None,
+            external_customer_id=customer_id,
+            external_subscription_id=sub_id,
             cancel_at_period_end=False,
         )
     elif event_type == "invoice.payment_failed":
-        current = get_subscription_state()
+        current = get_subscription_state(workspace_id)
         update_subscription(
+            workspace_id=workspace_id,
             plan=current.plan,
             status="past_due",
             provider="stripe",
-            customer_email=customer_email,
-            external_customer_id=str(customer_id) if customer_id else None,
+            customer_email=str(customer_email) if customer_email else None,
+            external_customer_id=customer_id,
         )
 
     return {"status": "ok", "event_id": event_id, "event_type": event_type}
@@ -490,14 +566,21 @@ def verify_lemon_squeezy_signature(payload: bytes, sig_header: str, secret: str)
 
 
 def _map_lemon_variant_to_plan(variant_id: str | None, fallback_plan: str | None = None) -> str:
-    if fallback_plan and fallback_plan.lower() in VALID_PLANS:
-        return fallback_plan.lower()
+    # Always prioritize verified variant IDs over custom_data; fail closed to free.
     if variant_id:
         if settings.lemon_squeezy_variant_team and str(variant_id) == settings.lemon_squeezy_variant_team:
             return "team"
         if settings.lemon_squeezy_variant_pro and str(variant_id) == settings.lemon_squeezy_variant_pro:
             return "pro"
-    return "pro"
+        return "free"
+    if (
+        not settings.lemon_squeezy_variant_pro
+        and not settings.lemon_squeezy_variant_team
+        and fallback_plan
+        and fallback_plan.lower() in VALID_PLANS
+    ):
+        return fallback_plan.lower()
+    return "free"
 
 
 def process_lemon_squeezy_webhook(payload: bytes, sig_header: str) -> dict:
@@ -513,34 +596,38 @@ def process_lemon_squeezy_webhook(payload: bytes, sig_header: str) -> dict:
         body = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid Lemon Squeezy event structure.")
 
-    meta = body.get("meta") or {}
-    data = body.get("data") or {}
-    attrs = data.get("attributes") or {}
-    event_type = str(meta.get("event_name") or "")
-    custom_data = meta.get("custom_data") or {}
-    fallback_plan = custom_data.get("plan") if isinstance(custom_data, dict) else None
+    meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    attrs = data.get("attributes") if isinstance(data.get("attributes"), dict) else {}
+    event_type = str(meta.get("event_name") or "").strip()
+    custom_data = meta.get("custom_data") if isinstance(meta.get("custom_data"), dict) else {}
+    fallback_plan = custom_data.get("plan") if isinstance(custom_data.get("plan"), str) else None
     event_id = str(
         meta.get("webhook_id")
         or hashlib.sha256(payload).hexdigest()[:24]
-    )
+    ).strip()
     if not event_type:
         raise HTTPException(status_code=400, detail="Missing Lemon Squeezy event_name.")
 
-    if not _record_event_if_new("lemon_squeezy", event_id, event_type, "processed", event_type):
-        return {"status": "duplicate", "event_id": event_id}
-
     variant_id = str(attrs.get("variant_id")) if attrs.get("variant_id") is not None else None
-    customer_email = attrs.get("user_email")
+    customer_email = str(attrs.get("user_email")) if attrs.get("user_email") else None
     customer_id = str(attrs.get("customer_id")) if attrs.get("customer_id") is not None else None
     sub_id = str(data.get("id")) if data.get("id") is not None else None
     renews_at = attrs.get("renews_at") or attrs.get("ends_at")
+    workspace_id = _resolve_webhook_workspace(custom_data, sub_id, customer_id)
+
+    if not _record_event_if_new("lemon_squeezy", event_id, event_type, "processed", event_type):
+        return {"status": "duplicate", "event_id": event_id}
 
     if event_type in ("subscription_created", "subscription_updated", "order_created"):
         plan = _map_lemon_variant_to_plan(variant_id, fallback_plan)
         raw_status = str(attrs.get("status") or "active").lower()
         status = "active" if raw_status in ("active", "on_trial", "paid") else raw_status
         update_subscription(
+            workspace_id=workspace_id,
             plan=plan,
             status=status,
             provider="lemon_squeezy",
@@ -552,6 +639,7 @@ def process_lemon_squeezy_webhook(payload: bytes, sig_header: str) -> dict:
         )
     elif event_type in ("subscription_cancelled", "subscription_expired"):
         update_subscription(
+            workspace_id=workspace_id,
             plan="free",
             status="canceled",
             provider="lemon_squeezy",
@@ -561,8 +649,9 @@ def process_lemon_squeezy_webhook(payload: bytes, sig_header: str) -> dict:
             cancel_at_period_end=False,
         )
     elif event_type == "subscription_payment_failed":
-        current = get_subscription_state()
+        current = get_subscription_state(workspace_id)
         update_subscription(
+            workspace_id=workspace_id,
             plan=current.plan,
             status="past_due",
             provider="lemon_squeezy",

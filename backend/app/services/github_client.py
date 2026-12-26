@@ -3,8 +3,10 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 import httpx
 from app.config import settings
+from app.services.security import validate_service_url
 
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SEARCH_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\"':]")
 
 
 class GitHubAPIError(Exception):
@@ -30,7 +32,15 @@ def validate_repo_segment(segment: str, label: str = "segment") -> str:
 
 class GitHubClient:
     def __init__(self, client: httpx.AsyncClient | None = None) -> None:
-        self.base_url = settings.github_api_base.rstrip("/")
+        validated_base = validate_service_url(
+            settings.github_api_base, require_https_unless_local=True
+        )
+        if not validated_base:
+            raise GitHubAPIError(
+                "Invalid GITHUB_API_BASE URL (HTTPS required for remote endpoints).",
+                status_code=500,
+            )
+        self.base_url = validated_base
         self.headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": f"REPORADAR/{settings.app_version}",
@@ -43,7 +53,7 @@ class GitHubClient:
 
     async def __aenter__(self) -> "GitHubClient":
         if self._external_client is None:
-            self._owned_client = httpx.AsyncClient(timeout=15.0)
+            self._owned_client = httpx.AsyncClient(timeout=15.0, follow_redirects=False)
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
@@ -111,11 +121,11 @@ class GitHubClient:
             if active is not None:
                 resp = await _do(active)
             else:
-                async with httpx.AsyncClient(timeout=timeout) as tmp:
+                async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as tmp:
                     resp = await _do(tmp)
         except httpx.RequestError as exc:
             raise GitHubAPIError(
-                f"Network error contacting GitHub: {exc}", status_code=503
+                f"Network error contacting GitHub: {type(exc).__name__}", status_code=503
             ) from exc
 
         meta = self._extract_meta(resp)
@@ -144,11 +154,13 @@ class GitHubClient:
 
         query_parts = [f"created:>={since_date}", f"stars:>={max(0, min_stars)}"]
         if language and language.strip():
-            lang = language.strip().replace('"', "")
-            query_parts.append(f'language:"{lang}"' if " " in lang else f"language:{lang}")
+            lang = " ".join(_SEARCH_CONTROL_RE.sub(" ", language).split())[:60]
+            if lang:
+                query_parts.append(f'language:"{lang}"' if " " in lang else f"language:{lang}")
         if category and category.strip():
-            cat = category.strip().replace('"', "")
-            query_parts.append(cat)
+            cat = " ".join(_SEARCH_CONTROL_RE.sub(" ", category).split())[:80]
+            if cat:
+                query_parts.append(cat)
 
         q = " ".join(query_parts)
         data, meta = await self._get_json(
@@ -157,6 +169,53 @@ class GitHubClient:
         )
         items = data.get("items", []) if isinstance(data, dict) else []
         return items, meta
+
+    async def search_repositories(
+        self,
+        query: str,
+        page: int = 1,
+        per_page: int = 10,
+        language: str | None = None,
+        min_stars: int = 0,
+        min_forks: int = 0,
+    ) -> tuple[list[dict], int, dict]:
+        """Search GitHub repositories by name, description, topic, or exact owner/name."""
+        clean_query = " ".join(_SEARCH_CONTROL_RE.sub(" ", query).split())[:120]
+        if not clean_query:
+            return [], 0, {}
+
+        # Treat owner/name as an exact repository lookup. Other terms search the
+        # fields users generally mean when they ask for a project.
+        if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", clean_query):
+            github_query = f"repo:{clean_query}"
+        else:
+            github_query = f"{clean_query} in:name,description,topics"
+
+        if min_stars > 0:
+            github_query += f" stars:>={max(0, min_stars)}"
+        if min_forks > 0:
+            github_query += f" forks:>={max(0, min_forks)}"
+
+        if language and language.strip():
+            clean_language = " ".join(_SEARCH_CONTROL_RE.sub(" ", language).split())[:60]
+            if clean_language:
+                github_query += f' language:"{clean_language}"'
+
+        data, meta = await self._get_json(
+            "/search/repositories",
+            params={
+                "q": github_query,
+                "sort": "stars",
+                "order": "desc",
+                "page": max(1, page),
+                "per_page": max(1, min(per_page, 50)),
+            },
+        )
+        if not isinstance(data, dict):
+            return [], 0, meta
+        items = data.get("items", [])
+        total = data.get("total_count", 0)
+        return items if isinstance(items, list) else [], int(total or 0), meta
 
     async def get_repo(self, owner: str, name: str) -> dict:
         o = validate_repo_segment(owner, "owner")

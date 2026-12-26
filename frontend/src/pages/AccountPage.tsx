@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { LogOut, Shield, UserCheck, UserPlus } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { api, getAuthToken, setAuthToken } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { PageHeader } from "../components/PageHeader";
 import type { AuthStatus, UserProfile } from "../types";
 
 export function AccountPage() {
@@ -18,7 +19,10 @@ export function AccountPage() {
     try {
       const [authStatus, profile] = await Promise.all([
         api.getAuthStatus(),
-        api.getMe().catch(() => null),
+        api.getMe().catch(() => {
+          if (getAuthToken()) setAuthToken(null);
+          return null;
+        }),
       ]);
       setStatus(authStatus);
       setUser(profile);
@@ -28,7 +32,7 @@ export function AccountPage() {
   };
 
   useEffect(() => {
-    loadAccount();
+    void loadAccount();
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -44,11 +48,7 @@ export function AccountPage() {
       setAuthToken(res.access_token);
       setUser(res.user);
       setPassword("");
-      setNotice(
-        mode === "register"
-          ? "Account created and signed in."
-          : "Signed in successfully."
-      );
+      setNotice(mode === "register" ? "Account created and signed in." : "Signed in successfully.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed.");
     } finally {
@@ -59,78 +59,69 @@ export function AccountPage() {
   const handleLogout = () => {
     setAuthToken(null);
     setNotice("Signed out.");
-    loadAccount();
+    void loadAccount();
   };
 
   const hasToken = Boolean(getAuthToken());
 
   return (
     <div className="space-y-6 max-w-2xl">
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2.5">
-          <Shield className="w-6 h-6 text-indigo-400" />
-          Account & Authentication
-        </h1>
-        <p className="text-sm text-slate-400 mt-1">
-          Multi-user workspace authentication (scrypt + signed HS256 bearer tokens), ready for Supabase / Neon Postgres.
-        </p>
-      </div>
-
-      {status && (
-        <div
-          className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs border ${
-            status.auth_required
-              ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
-              : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
-          }`}
-        >
-          {status.auth_required
-            ? "SaaS Auth Required (AUTH_REQUIRED=true)"
-            : "Local-First Mode (AUTH_REQUIRED=false)"}
-        </div>
-      )}
+      <PageHeader
+        index="09"
+        section="System"
+        title="Account & Auth"
+        description="Multi-user workspace authentication (scrypt + signed HS256 bearer tokens), ready for Supabase or Neon Postgres."
+        actions={
+          status ? (
+            <span
+              className={`font-mono text-[10px] uppercase tracking-[0.1em] px-2.5 py-1 border rounded-[2px] ${
+                status.auth_required
+                  ? "border-warn/40 text-warn"
+                  : "border-accent/40 text-accent"
+              }`}
+            >
+              {status.auth_required ? "Auth Required" : "Local-First · Open"}
+            </span>
+          ) : undefined
+        }
+      />
 
       {error && <ErrorBanner message={error} />}
-      {notice && (
-        <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs rounded-lg px-4 py-2.5">
-          {notice}
-        </div>
-      )}
+      {notice && <div className="notice-ok">{notice}</div>}
 
       {user && hasToken ? (
-        <div className="glass-card p-6 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-lg bg-emerald-500/15 text-emerald-400">
-              <UserCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="font-semibold text-slate-100">{user.email}</div>
-              <div className="text-xs text-slate-400">
-                Workspace: <code className="text-indigo-300">{user.workspace_id}</code> • Role: {user.role}
-              </div>
-            </div>
+        <div className="panel p-6 space-y-5">
+          <div className="space-y-1 pb-4 border-b border-rule">
+            <div className="eyebrow text-accent">Signed in</div>
+            <div className="font-display text-2xl font-normal text-ink">{user.email}</div>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm text-slate-200 border border-slate-700"
-          >
-            <LogOut className="w-4 h-4" />
+          <dl className="divide-y divide-rule text-xs">
+            <div className="py-2.5 flex justify-between gap-4">
+              <dt className="eyebrow text-[10px]">Workspace</dt>
+              <dd className="font-mono text-ink">{user.workspace_id}</dd>
+            </div>
+            <div className="py-2.5 flex justify-between gap-4">
+              <dt className="eyebrow text-[10px]">Role</dt>
+              <dd className="font-mono text-ink-secondary uppercase">{user.role}</dd>
+            </div>
+          </dl>
+          <button type="button" onClick={handleLogout} className="btn-secondary">
+            <LogOut className="w-3.5 h-3.5" strokeWidth={1.5} />
             Sign out
           </button>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="glass-card p-6 space-y-4">
-          <div className="flex gap-2">
+        <form onSubmit={handleSubmit} className="panel p-6 space-y-5">
+          <div className="flex border-b border-rule">
             {(["login", "register"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setMode(m)}
-                className={`flex-1 py-2 rounded-lg text-xs font-medium border transition-colors ${
+                className={`flex-1 pb-2.5 font-mono text-xs border-b-2 transition-colors ${
                   mode === m
-                    ? "bg-indigo-600/25 border-indigo-500/40 text-indigo-200"
-                    : "bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200"
+                    ? "border-accent text-ink font-medium"
+                    : "border-transparent text-ink-muted hover:text-ink"
                 }`}
               >
                 {m === "login" ? "Sign In" : "Create Account"}
@@ -138,40 +129,37 @@ export function AccountPage() {
             ))}
           </div>
 
-          <label className="block">
-            <span className="text-xs text-slate-400">Email</span>
+          <label className="block space-y-1.5">
+            <span className="eyebrow text-[10px]">Email</span>
             <input
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+              className="input-field w-full"
               placeholder="you@example.com"
             />
           </label>
 
-          <label className="block">
-            <span className="text-xs text-slate-400">
-              Password {mode === "register" ? "(min 8 characters)" : ""}
+          <label className="block space-y-1.5">
+            <span className="eyebrow text-[10px]">
+              Password {mode === "register" ? "· min 8 characters" : ""}
             </span>
             <input
               type="password"
               required
+              autoComplete={mode === "register" ? "new-password" : "current-password"}
               minLength={mode === "register" ? 8 : 1}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+              className="input-field w-full"
               placeholder="••••••••"
             />
           </label>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium"
-          >
-            {mode === "register" ? <UserPlus className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
-            {loading ? "Working..." : mode === "register" ? "Create Account" : "Sign In"}
+          <button type="submit" disabled={loading} className="btn-primary w-full py-2.5">
+            {loading ? "Working…" : mode === "register" ? "Create Account" : "Sign In"}
           </button>
         </form>
       )}

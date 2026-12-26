@@ -58,13 +58,46 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, schema, V
 ### Prerequisites
 - **Python 3.11+** — https://www.python.org/downloads/ *(check "Add python.exe to PATH")*
 - **Node.js 20+ LTS** — https://nodejs.org/
-- **Git** — https://git-scm.com/
+- **Git** — https://git-scm.com/ *(optional when using GitHub's ZIP download)*
 
 > Tip: If `python` opens the Microsoft Store, disable the stub under **Settings → Apps → Advanced app settings → App execution aliases** or use `start-backend.bat`, which locates real Python 3.11+ automatically.
 
-### Launch in 2 Clicks
-1. Run **`start-backend.bat`** → creates `backend\.venv`, installs dependencies, copies `.env.example` → `backend\.env`, and starts FastAPI at **http://127.0.0.1:8000** (Swagger UI at **`/docs`**).
-2. Run **`start-frontend.bat`** → installs npm packages and starts Vite at **http://localhost:5173**.
+### Launch for non-technical users
+
+1. Download the repository from GitHub with **Code → Download ZIP**, then extract the ZIP.
+2. Install Python and Node.js from the links above (only needed once). Install Git too if you plan to clone or update the repository from a terminal.
+3. Double-click **`start-reporadar.bat`** at the root of the extracted folder.
+
+The launcher starts both services, installs missing dependencies on the first run, creates `backend\.env` from `.env.example`, and opens **http://127.0.0.1:5173** automatically. Keep the two REPORADAR terminal windows open while using the application. Close them to stop the application.
+
+If the browser does not open, go to **http://127.0.0.1:5173** manually. The API is available at **http://127.0.0.1:8000** and its optional Swagger page at **http://127.0.0.1:8000/docs**.
+
+### Use the project from GitHub
+
+Without a terminal, open the repository on GitHub, select **Code → Download ZIP**, extract it, and double-click `start-reporadar.bat`.
+
+With GitHub Desktop: select **Code → Open with GitHub Desktop**, clone the repository, choose **Repository → Show in Explorer**, then double-click `start-reporadar.bat`.
+
+With Git installed, run:
+
+```bash
+git clone https://github.com/<OWNER>/<REPOSITORY>.git
+cd <REPOSITORY>
+```
+
+Then, on Windows, double-click `start-reporadar.bat`. To publish your local changes back to your GitHub fork:
+
+```bash
+git add .
+git commit -m "Describe the change"
+git push origin main
+```
+
+> Replace `<OWNER>/<REPOSITORY>` with the repository address shown in GitHub. Do not commit `backend/.env`, `backend/.venv`, `frontend/node_modules`, or SQLite database files.
+
+### Advanced: launch the two services separately
+
+If you prefer separate control, run **`start-backend.bat`** first, then **`start-frontend.bat`**. The two scripts remain available for development and troubleshooting.
 
 ### Manual Setup (Windows / macOS / Linux)
 
@@ -136,5 +169,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [C
 - [ ] Optional multi-branch / monorepo manifest detection in Repository Intelligence
 
 ## License
+
+For optional funding and managed-hosting ideas, see [Monetization](docs/MONETIZATION.md).
 
 MIT — see [LICENSE](LICENSE).

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "./api/client";
+import { api, downloadAuthenticated } from "./api/client";
 import type { ViralScoreResult } from "./types";
 import {
   formatBytes,
   formatRelativeDate,
   isSafeHttpUrl,
   parseRepoFullName,
+  sanitizeFilename,
 } from "./utils/format";
 
 afterEach(() => {
@@ -81,5 +82,13 @@ describe("REPORADAR frontend types & utilities", () => {
   it("gives helpful hint when backend is unreachable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     await expect(api.getDashboard()).rejects.toThrow(/start-backend\.bat/i);
+  });
+
+  it("sanitizes downloaded filenames and refuses external download URLs", async () => {
+    expect(sanitizeFilename("../../../etc/passwd")).toBe("etc_passwd");
+    expect(sanitizeFilename("...")).toBe("download");
+    await expect(
+      downloadAuthenticated("https://evil.example/steal", "file.txt")
+    ).rejects.toThrow(/unexpected endpoint/i);
   });
 });

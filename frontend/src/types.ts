@@ -57,6 +57,18 @@ export interface TrendingResponse {
   available_categories: string[];
 }
 
+export interface RepositorySearchResponse {
+  items: RepositorySummary[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  source: "all" | "tracked" | string;
+  offline_mode: boolean;
+  rate_limit_remaining: number | null;
+  message: string | null;
+}
+
 export interface SyncResponse {
   synced_count: number;
   last_synced_at: string;

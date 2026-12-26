@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Cpu, Download, FileText, RefreshCw } from "lucide-react";
+import { Download, RefreshCw, Search } from "lucide-react";
 import {
   Bar,
   BarChart,
+  CartesianGrid,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -10,11 +11,19 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { api } from "../api/client";
+import { api, downloadAuthenticated } from "../api/client";
 import type { IntelligenceReport, SavedAnalysisSummary, SnapshotPoint } from "../types";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { RepositoryPicker } from "../components/RepositoryPicker";
 import { ViralScorePanel } from "../components/ViralScoreBadge";
+import { PageHeader } from "../components/PageHeader";
 import { parseRepoFullName, triggerTextDownload } from "../utils/format";
+import {
+  CHART_COLORS,
+  CHART_CURSOR_STYLE,
+  CHART_TICK_STYLE,
+  CHART_TOOLTIP_STYLE,
+} from "../utils/chartTheme";
 
 interface Props {
   initialRepo: string;
@@ -26,6 +35,7 @@ export function IntelligencePage({ initialRepo }: Props) {
   const [snapshots, setSnapshots] = useState<SnapshotPoint[]>([]);
   const [savedAnalyses, setSavedAnalyses] = useState<SavedAnalysisSummary[]>([]);
   const [useOllama, setUseOllama] = useState(false);
+  const [showPicker, setShowPicker] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,6 +94,22 @@ export function IntelligencePage({ initialRepo }: Props) {
     forks: s.forks,
   }));
 
+  const handleExportMarkdown = async () => {
+    if (!report) return;
+    const safeName = report.repo.full_name.replace(/[^A-Za-z0-9._-]+/g, "_");
+    try {
+      setError(null);
+      await downloadAuthenticated(
+        `/api/intelligence/${encodeURIComponent(report.repo.owner)}/${encodeURIComponent(
+          report.repo.name
+        )}/export/markdown`,
+        `reporadar-${safeName}.md`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Export failed");
+    }
+  };
+
   const handleExportJson = () => {
     if (!report) return;
     const safeName = report.repo.full_name.replace(/[^A-Za-z0-9._-]+/g, "_");
@@ -96,219 +122,264 @@ export function IntelligencePage({ initialRepo }: Props) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Repository Intelligence</h1>
-        <p className="text-sm text-slate-400">
-          Static metadata & architecture analysis (read-only, never executes external code).
-        </p>
-      </div>
+      <PageHeader
+        index="04"
+        section="Research"
+        title="Repository Intelligence"
+        description="Static metadata and architecture dossier (read-only, never executes external code)."
+      />
 
-      <div className="glass-card p-4 flex flex-wrap items-center gap-3">
+      <div className="panel p-4 flex flex-wrap items-center gap-3">
         <input
           value={repoInput}
           onChange={(e) => setRepoInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void analyze(repoInput, false)}
           placeholder="owner/repository (e.g. tiangolo/fastapi)"
-          className="flex-1 min-w-[220px] bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+          className="input-field flex-1 min-w-[220px] font-mono text-xs"
         />
-        <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+        <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer whitespace-nowrap">
           <input
             type="checkbox"
             checked={useOllama}
             onChange={(e) => setUseOllama(e.target.checked)}
-            className="rounded border-slate-700"
           />
-          Optional local Ollama
+          Local Ollama
         </label>
         <button
+          type="button"
           onClick={() => void analyze(repoInput, false)}
           disabled={loading}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-sm font-medium"
+          className="btn-primary"
         >
-          <Cpu className="w-4 h-4" />
-          {loading ? "Analyzing..." : "Analyze"}
+          {loading ? "Analyzing…" : "Analyze"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowPicker((visible) => !visible)}
+          className="btn-secondary"
+        >
+          <Search className="w-3.5 h-3.5" strokeWidth={1.5} />
+          {showPicker ? "Close search" : "Find a project"}
         </button>
         {report && (
           <button
+            type="button"
             onClick={() => void analyze(repoInput, true)}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm"
+            className="btn-secondary"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+            <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} /> Refresh
           </button>
         )}
       </div>
 
+      {showPicker && (
+        <div className="panel p-4">
+          <RepositoryPicker
+            onSelect={(repo) => {
+              setRepoInput(repo.full_name);
+              setShowPicker(false);
+              void analyze(repo.full_name, false);
+            }}
+          />
+        </div>
+      )}
+
       {error && <ErrorBanner message={error} />}
 
       {!report && savedAnalyses.length > 0 && (
-        <div className="glass-card p-4 space-y-3">
-          <h2 className="text-xs uppercase tracking-wider text-cyan-400 font-semibold flex items-center gap-1.5">
-            <FileText className="w-3.5 h-3.5" /> Saved Offline Reports ({savedAnalyses.length})
-          </h2>
-          <div className="flex flex-wrap gap-2">
+        <section className="space-y-3">
+          <div className="flex items-center justify-between border-b border-rule pb-2">
+            <h2 className="eyebrow">Saved Offline Reports</h2>
+            <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+              {savedAnalyses.length}
+            </span>
+          </div>
+          <div className="divide-y divide-rule border-b border-rule">
             {savedAnalyses.map((item) => (
               <button
                 key={item.repo_id}
+                type="button"
                 onClick={() => void analyze(item.full_name, false)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-xs text-slate-200 transition-colors"
+                className="w-full py-2.5 flex items-center justify-between gap-4 text-left hover:bg-subtle/60 px-2 transition-colors"
               >
-                {item.full_name}{" "}
-                <span className="text-slate-400">
-                  ({new Date(item.analyzed_at).toLocaleDateString()})
+                <span className="font-mono text-xs text-ink">{item.full_name}</span>
+                <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                  {new Date(item.analyzed_at).toLocaleDateString()}
                 </span>
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {report && (
-        <div className="space-y-4">
-          <div className="glass-card p-5 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-bold">{report.repo.full_name}</h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Analyzed {new Date(report.analyzed_at).toLocaleString()} •{" "}
+        <div className="space-y-6">
+          <div className="panel p-5 flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <h2 className="font-display text-2xl font-normal text-ink break-words">
+                {report.repo.full_name}
+              </h2>
+              <p className="font-mono text-[11px] text-ink-muted tabular-nums">
+                Analyzed {new Date(report.analyzed_at).toLocaleString()} ·{" "}
                 {report.recent_commits_count !== null
-                  ? `${report.recent_commits_count} recent commits sampled`
+                  ? `${report.recent_commits_count} commits sampled`
                   : "commits unavailable"}{" "}
-                •{" "}
+                ·{" "}
                 {report.open_prs_count !== null
                   ? `${report.open_prs_count} open PRs`
-                  : "open PRs unavailable"}
-                {report.used_ollama ? " • Enriched with local Ollama" : " • Deterministic static report"}
+                  : "open PRs unavailable"}{" "}
+                · {report.used_ollama ? "Ollama enriched" : "Static report"}
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <a
-                href={`/api/intelligence/${encodeURIComponent(report.repo.owner)}/${encodeURIComponent(
-                  report.repo.name
-                )}/export/markdown`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
-              >
-                <Download className="w-3.5 h-3.5" /> Export MD
-              </a>
+            <div className="flex items-center gap-2 shrink-0">
               <button
-                onClick={handleExportJson}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
+                type="button"
+                onClick={() => void handleExportMarkdown()}
+                className="btn-secondary"
               >
-                <Download className="w-3.5 h-3.5" /> Export JSON
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} /> Export MD
+              </button>
+              <button type="button" onClick={handleExportJson} className="btn-secondary">
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} /> Export JSON
               </button>
             </div>
           </div>
 
           {report.warnings.length > 0 && (
-            <div className="glass-card border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-1">
+            <div className="notice-warn space-y-1">
               {report.warnings.map((w, idx) => (
-                <p key={idx}>• {w}</p>
+                <p key={idx}>— {w}</p>
               ))}
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <ViralScorePanel score={report.repo.viral_score} />
 
-            <div className="glass-card p-4">
-              <h3 className="text-xs uppercase tracking-wider text-cyan-400 font-semibold mb-3">
-                Languages (KB)
-              </h3>
+            <div className="panel p-5 space-y-4">
+              <div className="pb-3 border-b border-rule flex items-center justify-between">
+                <h3 className="eyebrow text-ink">Languages</h3>
+                <span className="font-mono text-[10px] text-ink-muted">KB</span>
+              </div>
               {languageData.length > 0 ? (
-                <div className="h-48">
+                <div className="h-52">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={languageData}>
-                      <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
-                      <YAxis stroke="#94a3b8" fontSize={11} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: "#111827",
-                          borderColor: "#334155",
-                          color: "#f8fafc",
-                        }}
+                      <CartesianGrid vertical={false} stroke={CHART_COLORS.grid} />
+                      <XAxis
+                        dataKey="name"
+                        tick={CHART_TICK_STYLE}
+                        axisLine={{ stroke: CHART_COLORS.grid }}
+                        tickLine={false}
                       />
-                      <Bar dataKey="kb" fill="#06B6D4" radius={[4, 4, 0, 0]} />
+                      <YAxis
+                        tick={CHART_TICK_STYLE}
+                        axisLine={false}
+                        tickLine={false}
+                        width={44}
+                      />
+                      <Tooltip contentStyle={CHART_TOOLTIP_STYLE} cursor={CHART_CURSOR_STYLE} />
+                      <Bar dataKey="kb" fill={CHART_COLORS.primary} radius={[1, 1, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
               ) : (
-                <p className="text-xs text-slate-400 py-12 text-center">No language breakdown available.</p>
+                <p className="font-mono text-xs text-ink-muted py-16 text-center">
+                  No language breakdown available.
+                </p>
               )}
             </div>
           </div>
 
           {snapshotChartData.length > 1 && (
-            <div className="glass-card p-4">
-              <h3 className="text-xs uppercase tracking-wider text-emerald-400 font-semibold mb-3">
-                Historical Snapshot Growth
-              </h3>
-              <div className="h-48">
+            <div className="panel p-5 space-y-4">
+              <div className="pb-3 border-b border-rule flex items-center justify-between">
+                <h3 className="eyebrow text-ink">Historical Snapshot Growth</h3>
+                <span className="font-mono text-[10px] text-ink-muted">STARS / FORKS</span>
+              </div>
+              <div className="h-52">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={snapshotChartData}>
-                    <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} />
-                    <YAxis stroke="#94a3b8" fontSize={11} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#111827",
-                        borderColor: "#334155",
-                        color: "#f8fafc",
-                      }}
+                    <CartesianGrid vertical={false} stroke={CHART_COLORS.grid} />
+                    <XAxis
+                      dataKey="date"
+                      tick={CHART_TICK_STYLE}
+                      axisLine={{ stroke: CHART_COLORS.grid }}
+                      tickLine={false}
                     />
-                    <Line type="monotone" dataKey="stars" stroke="#6366F1" strokeWidth={2} />
-                    <Line type="monotone" dataKey="forks" stroke="#22C55E" strokeWidth={2} />
+                    <YAxis
+                      tick={CHART_TICK_STYLE}
+                      axisLine={false}
+                      tickLine={false}
+                      width={44}
+                    />
+                    <Tooltip contentStyle={CHART_TOOLTIP_STYLE} cursor={CHART_CURSOR_STYLE} />
+                    <Line
+                      type="monotone"
+                      dataKey="stars"
+                      stroke={CHART_COLORS.primary}
+                      strokeWidth={1.75}
+                      dot={false}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="forks"
+                      stroke={CHART_COLORS.accent}
+                      strokeWidth={1.75}
+                      dot={false}
+                    />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {Object.entries(report.sections).map(([key, text]) => (
-              <div key={key} className="glass-card p-4">
-                <h3 className="text-xs uppercase tracking-wider text-indigo-400 font-semibold mb-2">
-                  {key.replace(/^\d+_/, "").replace(/_/g, " ")}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-6 pt-2">
+            {Object.entries(report.sections).map(([key, text], idx) => (
+              <section key={key} className="border-t border-rule pt-4 space-y-2">
+                <h3 className="eyebrow flex items-center gap-2">
+                  <span className="text-accent tabular-nums">
+                    {String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <span>{key.replace(/^\d+_/, "").replace(/_/g, " ")}</span>
                 </h3>
-                <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-line">{text}</p>
-              </div>
+                <p className="text-[13px] text-ink-secondary leading-[1.65] whitespace-pre-line">
+                  {text}
+                </p>
+              </section>
             ))}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {report.main_files.length > 0 && (
-              <div className="glass-card p-4">
-                <h3 className="text-xs uppercase tracking-wider text-indigo-300 font-semibold mb-2">
-                  Root Structure ({report.main_files.length})
-                </h3>
-                <div className="flex flex-wrap gap-1.5">
-                  {report.main_files.map((file) => (
-                    <span
-                      key={file}
-                      className="px-2 py-0.5 rounded bg-slate-800 font-mono text-[11px] text-slate-300"
-                    >
-                      {file}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+          {(report.main_files.length > 0 || report.dependencies.length > 0) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-6 pt-2">
+              {report.main_files.length > 0 && (
+                <section className="border-t border-rule pt-4 space-y-3">
+                  <h3 className="eyebrow">Root Structure ({report.main_files.length})</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {report.main_files.map((file) => (
+                      <span key={file} className="tag-flat">
+                        {file}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+              )}
 
-            {report.dependencies.length > 0 && (
-              <div className="glass-card p-4">
-                <h3 className="text-xs uppercase tracking-wider text-cyan-400 font-semibold mb-2">
-                  Detected Dependencies ({report.dependencies.length})
-                </h3>
-                <div className="flex flex-wrap gap-1.5">
-                  {report.dependencies.map((dep) => (
-                    <span
-                      key={dep}
-                      className="px-2 py-0.5 rounded bg-slate-800 text-xs text-slate-200"
-                    >
-                      {dep}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+              {report.dependencies.length > 0 && (
+                <section className="border-t border-rule pt-4 space-y-3">
+                  <h3 className="eyebrow">Detected Dependencies ({report.dependencies.length})</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {report.dependencies.map((dep) => (
+                      <span key={dep} className="tag-flat">
+                        {dep}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

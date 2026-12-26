@@ -1,23 +1,10 @@
 import { useEffect, useState } from "react";
-import {
-  Check,
-  Code2,
-  Copy,
-  Download,
-  Eye,
-  Lock,
-  Newspaper,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { Check, Code2, Copy, Download, Eye, Lock, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
-import type {
-  CollectionView,
-  DigestResponse,
-  SavedDigestSummary,
-} from "../types";
-import { triggerTextDownload } from "../utils/format";
+import { PageHeader } from "../components/PageHeader";
+import type { CollectionView, DigestResponse, SavedDigestSummary } from "../types";
+import { isSafeHttpUrl, triggerTextDownload } from "../utils/format";
 
 type TabKey = "markdown" | "html" | "x" | "linkedin";
 
@@ -69,11 +56,19 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
   };
 
   useEffect(() => {
-    refreshLists();
+    void refreshLists();
   }, []);
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (sponsorUrl.trim() && !isSafeHttpUrl(sponsorUrl.trim())) {
+      setError("Sponsor URL must use http:// or https://.");
+      return;
+    }
+    if (ctaUrl.trim() && !isSafeHttpUrl(ctaUrl.trim())) {
+      setError("CTA URL must use http:// or https://.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -120,6 +115,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
   };
 
   const handleDeleteSaved = async (id: number) => {
+    if (!window.confirm("Delete this saved digest?")) return;
     try {
       await api.deleteDigest(id);
       setSavedList((prev) => prev.filter((d) => d.id !== id));
@@ -139,8 +135,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
     }
   };
 
-  const isLocked = (tab: TabKey) =>
-    Boolean(digest && digest.locked_formats.includes(tab));
+  const isLocked = (tab: TabKey) => Boolean(digest && digest.locked_formats.includes(tab));
 
   const downloadCurrent = () => {
     if (!digest) return;
@@ -150,7 +145,11 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
     } else if (activeTab === "html" && !isLocked("html")) {
       triggerTextDownload(`${base}.html`, digest.html, "text/html;charset=utf-8");
     } else if (activeTab === "x") {
-      triggerTextDownload(`${base}-x-thread.txt`, digest.x_thread.join("\n\n---\n\n"), "text/plain;charset=utf-8");
+      triggerTextDownload(
+        `${base}-x-thread.txt`,
+        digest.x_thread.join("\n\n---\n\n"),
+        "text/plain;charset=utf-8"
+      );
     } else if (activeTab === "linkedin" && !isLocked("linkedin")) {
       triggerTextDownload(`${base}-linkedin.txt`, digest.linkedin_post, "text/plain;charset=utf-8");
     }
@@ -158,47 +157,42 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2.5">
-            <Newspaper className="w-6 h-6 text-indigo-400" />
-            Newsletter & Digest Generator
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Generate monetizable digests for Substack, Beehiiv, X threads, and LinkedIn with optional sponsor blocks.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        index="07"
+        section="Research"
+        title="Newsletter & Digest"
+        description="Draft structured editions for Substack, Beehiiv, X threads, and LinkedIn with optional sponsor blocks."
+      />
 
       {error && <ErrorBanner message={error} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <form onSubmit={handleGenerate} className="lg:col-span-5 glass-card p-5 space-y-4 h-fit">
+        <form onSubmit={handleGenerate} className="lg:col-span-5 panel p-5 space-y-4 h-fit">
           <div className="grid grid-cols-2 gap-3">
-            <label className="col-span-2 block">
-              <span className="text-xs text-slate-400">Title</span>
+            <label className="col-span-2 block space-y-1">
+              <span className="eyebrow text-[10px]">Title</span>
               <input
-                className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                className="input-field w-full"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={120}
                 required
               />
             </label>
-            <label className="block">
-              <span className="text-xs text-slate-400">Edition</span>
+            <label className="block space-y-1">
+              <span className="eyebrow text-[10px]">Edition</span>
               <input
-                className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                className="input-field w-full"
                 value={editionLabel}
                 onChange={(e) => setEditionLabel(e.target.value)}
                 placeholder="Issue #12"
                 maxLength={60}
               />
             </label>
-            <label className="block">
-              <span className="text-xs text-slate-400">Language</span>
+            <label className="block space-y-1">
+              <span className="eyebrow text-[10px]">Language</span>
               <select
-                className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                className="input-field w-full"
                 value={outputLang}
                 onChange={(e) => setOutputLang(e.target.value as "fr" | "en")}
               >
@@ -208,16 +202,16 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
             </label>
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex border-b border-rule">
             {(["auto", "collection"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setSourceMode(m)}
-                className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                className={`flex-1 pb-2 text-xs font-mono border-b-2 transition-colors ${
                   sourceMode === m
-                    ? "bg-indigo-600/25 border-indigo-500/40 text-indigo-200"
-                    : "bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200"
+                    ? "border-accent text-ink font-medium"
+                    : "border-transparent text-ink-muted hover:text-ink"
                 }`}
               >
                 {m === "auto" ? "Auto Top Repos" : "From Collection"}
@@ -227,10 +221,10 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
 
           {sourceMode === "auto" ? (
             <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-xs text-slate-400">Period</span>
+              <label className="block space-y-1">
+                <span className="eyebrow text-[10px]">Period</span>
                 <select
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs"
                   value={period}
                   onChange={(e) => setPeriod(e.target.value as "day" | "week" | "month")}
                 >
@@ -239,12 +233,14 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                   <option value="month">Last 30 days</option>
                 </select>
               </label>
-              <label className="block">
-                <span className="text-xs text-slate-400">Sort by</span>
+              <label className="block space-y-1">
+                <span className="eyebrow text-[10px]">Sort by</span>
                 <select
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs"
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as "viral" | "stars" | "forks" | "updated")}
+                  onChange={(e) =>
+                    setSortBy(e.target.value as "viral" | "stars" | "forks" | "updated")
+                  }
                 >
                   <option value="viral">Viral Score</option>
                   <option value="stars">Stars</option>
@@ -252,41 +248,41 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                   <option value="updated">Updated</option>
                 </select>
               </label>
-              <label className="block">
-                <span className="text-xs text-slate-400">Language filter</span>
+              <label className="block space-y-1">
+                <span className="eyebrow text-[10px]">Language filter</span>
                 <input
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs"
                   value={languageFilter}
                   onChange={(e) => setLanguageFilter(e.target.value)}
-                  placeholder="Python, Rust..."
+                  placeholder="Python, Rust…"
                 />
               </label>
-              <label className="block">
-                <span className="text-xs text-slate-400">Top N repos</span>
+              <label className="block space-y-1">
+                <span className="eyebrow text-[10px]">Top N repos</span>
                 <input
                   type="number"
                   min={1}
                   max={20}
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs font-mono tabular-nums"
                   value={topN}
                   onChange={(e) => setTopN(Math.max(1, Math.min(20, Number(e.target.value) || 5)))}
                 />
               </label>
-              <label className="col-span-2 block">
-                <span className="text-xs text-slate-400">Category filter</span>
+              <label className="col-span-2 block space-y-1">
+                <span className="eyebrow text-[10px]">Category filter</span>
                 <input
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs"
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
-                  placeholder="AI Agents, Rust Ecosystem..."
+                  placeholder="AI Agents, Rust Ecosystem…"
                 />
               </label>
             </div>
           ) : (
-            <label className="block">
-              <span className="text-xs text-slate-400">Collection</span>
+            <label className="block space-y-1">
+              <span className="eyebrow text-[10px]">Collection</span>
               <select
-                className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                className="input-field w-full text-xs"
                 value={collectionId}
                 onChange={(e) => setCollectionId(e.target.value)}
               >
@@ -300,62 +296,60 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
             </label>
           )}
 
-          <label className="block">
-            <span className="text-xs text-slate-400">Custom intro (optional)</span>
+          <label className="block space-y-1">
+            <span className="eyebrow text-[10px]">Custom intro (optional)</span>
             <textarea
               rows={2}
-              className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+              className="input-field w-full text-xs"
               value={introNote}
               onChange={(e) => setIntroNote(e.target.value)}
-              placeholder="Leave blank for automatic summary..."
+              placeholder="Leave blank for automatic summary…"
             />
           </label>
 
-          <div className="pt-2 border-t border-slate-800 space-y-3">
-            <div className="text-xs font-semibold text-indigo-300 uppercase tracking-wider">
-              Monetization (Sponsor & CTA)
-            </div>
+          <div className="pt-3 border-t border-rule space-y-3">
+            <div className="eyebrow text-accent">Monetization · Sponsor & CTA</div>
             <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-xs text-slate-400">Sponsor name</span>
+              <label className="block space-y-1">
+                <span className="eyebrow text-[10px]">Sponsor name</span>
                 <input
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs"
                   value={sponsorLabel}
                   onChange={(e) => setSponsorLabel(e.target.value)}
                   placeholder="Acme DevTools"
                 />
               </label>
-              <label className="block">
-                <span className="text-xs text-slate-400">Sponsor URL</span>
+              <label className="block space-y-1">
+                <span className="eyebrow text-[10px]">Sponsor URL</span>
                 <input
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs font-mono"
                   value={sponsorUrl}
                   onChange={(e) => setSponsorUrl(e.target.value)}
-                  placeholder="https://..."
+                  placeholder="https://…"
                 />
               </label>
-              <label className="block">
-                <span className="text-xs text-slate-400">CTA label</span>
+              <label className="block space-y-1">
+                <span className="eyebrow text-[10px]">CTA label</span>
                 <input
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs"
                   value={ctaText}
                   onChange={(e) => setCtaText(e.target.value)}
                   placeholder="Subscribe to Pro"
                 />
               </label>
-              <label className="block">
-                <span className="text-xs text-slate-400">CTA URL</span>
+              <label className="block space-y-1">
+                <span className="eyebrow text-[10px]">CTA URL</span>
                 <input
-                  className="mt-1 w-full bg-slate-900/80 border border-slate-700 rounded-lg px-3 py-2 text-sm"
+                  className="input-field w-full text-xs font-mono"
                   value={ctaUrl}
                   onChange={(e) => setCtaUrl(e.target.value)}
-                  placeholder="https://..."
+                  placeholder="https://…"
                 />
               </label>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-4 text-xs text-slate-300">
+          <div className="flex flex-wrap gap-4 text-xs text-ink-secondary pt-1">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -382,43 +376,38 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
             </label>
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium py-2.5 rounded-lg text-sm transition-colors"
-          >
-            <Sparkles className="w-4 h-4" />
-            {loading ? "Generating..." : "Generate Digest"}
+          <button type="submit" disabled={loading} className="btn-primary w-full py-2.5">
+            {loading ? "Generating…" : "Generate Digest"}
           </button>
 
           {savedList.length > 0 && (
-            <div className="pt-4 border-t border-slate-800 space-y-2">
-              <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                Saved Drafts ({savedList.length})
-              </div>
-              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+            <div className="pt-4 border-t border-rule space-y-2">
+              <div className="eyebrow">Saved Drafts ({savedList.length})</div>
+              <div className="divide-y divide-rule max-h-56 overflow-y-auto pr-1">
                 {savedList.map((d) => (
                   <div
                     key={d.id}
-                    className="flex items-center justify-between gap-2 bg-slate-900/60 border border-slate-800 rounded-lg px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-2 py-2.5 text-xs"
                   >
                     <button
                       type="button"
-                      onClick={() => handleOpenSaved(d.id)}
-                      className="text-left flex-1 min-w-0 hover:text-indigo-300"
+                      onClick={() => void handleOpenSaved(d.id)}
+                      className="text-left flex-1 min-w-0 hover:text-accent transition-colors"
                     >
-                      <div className="font-medium truncate">{d.title}</div>
-                      <div className="text-slate-500 text-[11px]">
-                        {d.edition_label || "Draft"} • {d.repo_count} repos • {d.output_language.toUpperCase()}
+                      <div className="font-medium text-ink truncate">{d.title}</div>
+                      <div className="font-mono text-[10px] text-ink-muted tabular-nums">
+                        {d.edition_label || "Draft"} · {d.repo_count} repos ·{" "}
+                        {d.output_language.toUpperCase()}
                       </div>
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDeleteSaved(d.id)}
-                      className="text-slate-500 hover:text-rose-400 p-1"
+                      onClick={() => void handleDeleteSaved(d.id)}
+                      className="text-ink-muted hover:text-danger p-1 transition-colors"
                       title="Delete draft"
+                      aria-label={`Delete draft ${d.title}`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
                   </div>
                 ))}
@@ -427,20 +416,22 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
           )}
         </form>
 
-        <div className="lg:col-span-7 glass-card p-5 space-y-4 min-h-[420px]">
+        <div className="lg:col-span-7 panel p-5 space-y-4 min-h-[420px]">
           {!digest ? (
-            <div className="h-full flex flex-col items-center justify-center text-center py-16 text-slate-400">
-              <Newspaper className="w-10 h-10 text-slate-600 mb-3" />
-              <div className="font-medium text-slate-300">Ready to build your next issue</div>
-              <p className="text-xs mt-1 max-w-sm">
-                Configure your source, sponsor slot, and CTA on the left to generate Markdown,
-                email-ready HTML, an X thread, and a LinkedIn post in one click.
+            <div className="h-full flex flex-col items-center justify-center text-center py-24 space-y-2">
+              <div className="eyebrow">No active draft</div>
+              <p className="font-display text-2xl font-normal text-ink">
+                Ready to assemble your next issue
+              </p>
+              <p className="text-xs text-ink-secondary max-w-sm leading-relaxed">
+                Configure source, sponsor slot, and CTA on the left to produce Markdown, email
+                HTML, an X thread, and a LinkedIn post.
               </p>
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule">
+                <div className="flex flex-wrap gap-4">
                   {(
                     [
                       ["markdown", "Markdown"],
@@ -451,27 +442,34 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                   ).map(([key, label]) => (
                     <button
                       key={key}
+                      type="button"
                       onClick={() => setActiveTab(key)}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                      className={`flex items-center gap-1.5 pb-2.5 text-xs font-mono border-b-2 transition-colors ${
                         activeTab === key
-                          ? "bg-indigo-600/25 text-indigo-200 border border-indigo-500/40"
-                          : "text-slate-400 hover:text-slate-200 bg-slate-900/50"
+                          ? "border-accent text-ink font-medium"
+                          : "border-transparent text-ink-muted hover:text-ink"
                       }`}
                     >
-                      {isLocked(key) && <Lock className="w-3 h-3 text-amber-400" />}
+                      {isLocked(key) && (
+                        <Lock className="w-3 h-3 text-warn" strokeWidth={1.5} />
+                      )}
                       {label}
                     </button>
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 pb-2">
                   {activeTab === "html" && !isLocked("html") && (
                     <button
                       type="button"
                       onClick={() => setShowRawHtml((v) => !v)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200"
+                      className="btn-secondary py-1 px-2.5 text-[11px]"
                     >
-                      {showRawHtml ? <Eye className="w-3.5 h-3.5" /> : <Code2 className="w-3.5 h-3.5" />}
+                      {showRawHtml ? (
+                        <Eye className="w-3 h-3" strokeWidth={1.5} />
+                      ) : (
+                        <Code2 className="w-3 h-3" strokeWidth={1.5} />
+                      )}
                       {showRawHtml ? "Preview" : "Code"}
                     </button>
                   )}
@@ -480,7 +478,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                       <button
                         type="button"
                         onClick={() =>
-                          copyText(
+                          void copyText(
                             activeTab === "markdown"
                               ? digest.markdown
                               : activeTab === "html"
@@ -491,21 +489,21 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                             activeTab
                           )
                         }
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200"
+                        className="btn-secondary py-1 px-2.5 text-[11px]"
                       >
                         {copiedKey === activeTab ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <Check className="w-3 h-3 text-accent" strokeWidth={1.5} />
                         ) : (
-                          <Copy className="w-3.5 h-3.5" />
+                          <Copy className="w-3 h-3" strokeWidth={1.5} />
                         )}
                         {copiedKey === activeTab ? "Copied" : "Copy"}
                       </button>
                       <button
                         type="button"
                         onClick={downloadCurrent}
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-200"
+                        className="btn-primary py-1 px-2.5 text-[11px]"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        <Download className="w-3 h-3" strokeWidth={1.5} />
                         Export
                       </button>
                     </>
@@ -514,34 +512,29 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
               </div>
 
               {digest.used_ollama && (
-                <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-1.5">
-                  Intro enriched locally with Ollama.
-                </div>
+                <div className="notice-ok">Intro enriched locally with Ollama.</div>
               )}
 
               {isLocked(activeTab) ? (
-                <div className="py-16 text-center space-y-3">
-                  <Lock className="w-8 h-8 text-amber-400 mx-auto" />
-                  <div className="font-semibold text-slate-200">Pro Feature Locked</div>
-                  <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                    Your current plan limits this export format because <code className="text-slate-200">ENFORCE_PLANS=true</code>.
-                    Upgrade to Pro or Team to unlock HTML newsletters and LinkedIn posts.
+                <div className="py-20 text-center space-y-3">
+                  <Lock className="w-5 h-5 text-warn mx-auto" strokeWidth={1.5} />
+                  <div className="font-display text-xl text-ink">Pro feature locked</div>
+                  <p className="text-xs text-ink-secondary max-w-sm mx-auto leading-relaxed">
+                    Your current plan limits this export format because{" "}
+                    <code className="font-mono text-ink">ENFORCE_PLANS=true</code>. Upgrade to Pro
+                    or Team to unlock HTML newsletters and LinkedIn posts.
                   </p>
-                  <button
-                    type="button"
-                    onClick={onOpenBilling}
-                    className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium"
-                  >
+                  <button type="button" onClick={onOpenBilling} className="btn-primary">
                     View Plans & Billing
                   </button>
                 </div>
               ) : activeTab === "markdown" ? (
-                <pre className="bg-slate-950/80 border border-slate-800 rounded-lg p-4 text-xs text-slate-200 whitespace-pre-wrap overflow-x-auto max-h-[600px] overflow-y-auto font-mono leading-relaxed">
+                <pre className="bg-canvas border border-rule rounded-[2px] p-4 text-xs text-ink whitespace-pre-wrap overflow-x-auto max-h-[600px] overflow-y-auto font-mono leading-relaxed">
                   {digest.markdown}
                 </pre>
               ) : activeTab === "html" ? (
                 showRawHtml ? (
-                  <pre className="bg-slate-950/80 border border-slate-800 rounded-lg p-4 text-xs text-slate-200 whitespace-pre-wrap overflow-x-auto max-h-[600px] overflow-y-auto font-mono">
+                  <pre className="bg-canvas border border-rule rounded-[2px] p-4 text-xs text-ink whitespace-pre-wrap overflow-x-auto max-h-[600px] overflow-y-auto font-mono">
                     {digest.html}
                   </pre>
                 ) : (
@@ -549,42 +542,47 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                     title="Newsletter HTML Preview"
                     sandbox=""
                     srcDoc={digest.html}
-                    className="w-full h-[560px] rounded-lg border border-slate-800 bg-[#080B12]"
+                    className="w-full h-[560px] rounded-[2px] border border-rule bg-[#080B12]"
                   />
                 )
               ) : activeTab === "x" ? (
-                <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
+                <div className="divide-y divide-rule border border-rule bg-canvas rounded-[2px] max-h-[600px] overflow-y-auto">
                   {digest.x_thread.map((tweet, idx) => (
-                    <div
-                      key={idx}
-                      className="bg-slate-950/80 border border-slate-800 rounded-lg p-3.5 space-y-2"
-                    >
-                      <div className="flex items-center justify-between text-[11px] text-slate-500">
-                        <span>Post {idx + 1}</span>
+                    <div key={idx} className="p-4 space-y-2">
+                      <div className="flex items-center justify-between font-mono text-[10px] text-ink-muted">
+                        <span className="uppercase tracking-[0.1em]">
+                          Post {String(idx + 1).padStart(2, "0")}
+                        </span>
                         <div className="flex items-center gap-3">
-                          <span className={tweet.length > 280 ? "text-rose-400" : "text-emerald-400"}>
+                          <span
+                            className={`tabular-nums ${
+                              tweet.length > 280 ? "text-danger" : "text-accent"
+                            }`}
+                          >
                             {tweet.length}/280
                           </span>
                           <button
                             type="button"
-                            onClick={() => copyText(tweet, `tweet-${idx}`)}
-                            className="text-slate-400 hover:text-indigo-300 flex items-center gap-1"
+                            onClick={() => void copyText(tweet, `tweet-${idx}`)}
+                            className="text-ink-muted hover:text-ink flex items-center gap-1 transition-colors"
                           >
                             {copiedKey === `tweet-${idx}` ? (
-                              <Check className="w-3 h-3 text-emerald-400" />
+                              <Check className="w-3 h-3 text-accent" strokeWidth={1.5} />
                             ) : (
-                              <Copy className="w-3 h-3" />
+                              <Copy className="w-3 h-3" strokeWidth={1.5} />
                             )}
                             Copy
                           </button>
                         </div>
                       </div>
-                      <p className="text-sm text-slate-100 leading-relaxed whitespace-pre-wrap">{tweet}</p>
+                      <p className="text-[13px] text-ink leading-relaxed whitespace-pre-wrap">
+                        {tweet}
+                      </p>
                     </div>
                   ))}
                 </div>
               ) : (
-                <pre className="bg-slate-950/80 border border-slate-800 rounded-lg p-4 text-sm text-slate-100 whitespace-pre-wrap max-h-[600px] overflow-y-auto leading-relaxed">
+                <pre className="bg-canvas border border-rule rounded-[2px] p-5 text-[13px] text-ink whitespace-pre-wrap max-h-[600px] overflow-y-auto leading-relaxed font-sans">
                   {digest.linkedin_post}
                 </pre>
               )}

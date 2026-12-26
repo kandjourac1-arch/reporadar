@@ -30,13 +30,14 @@ async def run_auto_sync_once() -> int:
         logger.info("Auto-sync completed: %d repositories updated.", len(items))
         return len(items)
     except Exception as exc:
+        safe_err = " ".join(str(exc).splitlines())[:300]
         log_sync(
             query=f"auto:{settings.auto_sync_period}:min={settings.auto_sync_min_stars}",
             repos_count=0,
             status="error",
-            error_message=str(exc),
+            error_message=safe_err,
         )
-        logger.warning("Auto-sync failed: %s", exc)
+        logger.warning("Auto-sync failed: %s", safe_err)
         return 0
 
 

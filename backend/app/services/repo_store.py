@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from app.db import get_db
 from app.schemas import RepositorySummary, SyncLogEntry
+from app.services.security import escape_like_pattern, sanitize_http_url
 from app.services.trend_detector import repo_matches_category
 from app.services.viral_score import compute_viral_score
 
@@ -35,6 +36,7 @@ def upsert_repository(raw: dict, synced_at: str | None = None) -> int:
     if license_name == "NOASSERTION":
         license_name = None
     topics_json = json.dumps(raw.get("topics") or [])
+    safe_html_url = sanitize_http_url(raw.get("html_url")) or ""
     stars = max(0, int(raw.get("stargazers_count", 0) or 0))
     forks = max(0, int(raw.get("forks_count", 0) or 0))
     open_issues = max(0, int(raw.get("open_issues_count", 0) or 0))
@@ -73,7 +75,7 @@ def upsert_repository(raw: dict, synced_at: str | None = None) -> int:
                 raw["name"],
                 owner,
                 raw.get("description"),
-                raw["html_url"],
+                safe_html_url,
                 raw.get("language"),
                 topics_json,
                 stars,
@@ -258,9 +260,9 @@ def query_repositories(
         params.append(language.strip())
     if search and search.strip():
         clauses.append(
-            "(LOWER(full_name) LIKE LOWER(?) OR LOWER(COALESCE(description, '')) LIKE LOWER(?) OR LOWER(COALESCE(topics, '')) LIKE LOWER(?))"
+            "(LOWER(full_name) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(topics, '')) LIKE LOWER(?) ESCAPE '\\')"
         )
-        like = f"%{search.strip()}%"
+        like = f"%{escape_like_pattern(search.strip()[:120])}%"
         params.extend([like, like, like])
     if period in ("day", "week", "month"):
         days = {"day": 1, "week": 7, "month": 30}[period]
@@ -333,18 +335,24 @@ def get_star_timeline(limit_days: int = 14) -> list[dict[str, int | str]]:
     with get_db() as conn:
         rows = conn.execute(
             """
-            SELECT SUBSTR(recorded_at, 1, 10) AS day,
-                   repo_id,
-                   MAX(stars) AS stars
+            SELECT repo_id, stars, recorded_at
             FROM repo_snapshots
-            GROUP BY day, repo_id
-            ORDER BY day ASC
+            ORDER BY recorded_at ASC, id ASC
             """
         ).fetchall()
-    by_day: dict[str, int] = defaultdict(int)
+    # Carry the last observed value forward for repositories without a snapshot
+    # on a given day. Otherwise partial syncs appear as a drop in total stars.
+    by_day: dict[str, int] = {}
+    latest: dict[int, int] = {}
+    total = 0
     for r in rows:
-        by_day[r["day"]] += int(r["stars"] or 0)
-    days = sorted(by_day.keys())[-limit_days:]
+        day = str(r["recorded_at"])[:10]
+        repo_id = int(r["repo_id"])
+        stars = int(r["stars"] or 0)
+        total += stars - latest.get(repo_id, 0)
+        latest[repo_id] = stars
+        by_day[day] = total
+    days = sorted(by_day.keys())[-max(1, limit_days):]
     return [{"date": d, "total_stars": by_day[d]} for d in days]
 
 

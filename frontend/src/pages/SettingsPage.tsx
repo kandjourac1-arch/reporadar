@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Database, Download, RefreshCw, Trash2 } from "lucide-react";
-import { api } from "../api/client";
+import { Download, RefreshCw, Trash2 } from "lucide-react";
+import { api, downloadAuthenticated } from "../api/client";
 import type { OllamaCheckResult, SettingsStatus } from "../types";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { PageHeader } from "../components/PageHeader";
 import { formatBytes } from "../utils/format";
 
 export function SettingsPage() {
@@ -50,6 +51,7 @@ export function SettingsPage() {
   const handlePurgeSnapshots = async () => {
     const days = Math.max(1, Number.parseInt(keepDays, 10) || 90);
     const latest = Math.max(1, Number.parseInt(keepLatest, 10) || 5);
+    if (!window.confirm(`Delete snapshots older than ${days} days, keeping at least ${latest} per repository?`)) return;
     setPurging(true);
     setError(null);
     setMaintenanceNotice(null);
@@ -66,170 +68,188 @@ export function SettingsPage() {
     }
   };
 
+  const handleDownloadBackup = async () => {
+    try {
+      setError(null);
+      const stamp = new Date().toISOString().slice(0, 10);
+      await downloadAuthenticated("/api/settings/backup", `reporadar-backup-${stamp}.db`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Backup download failed");
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-3xl">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Settings & Offline Status</h1>
-          <p className="text-sm text-slate-400">
-            Local-first configuration. Secrets stay strictly in backend <code>.env</code>.
-          </p>
-        </div>
-        <button
-          onClick={() => void load()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
-        </button>
-      </div>
+      <PageHeader
+        index="10"
+        section="System"
+        title="Settings & Offline Status"
+        description={
+          <>
+            Local-first configuration. Secrets stay strictly in backend{" "}
+            <code className="font-mono text-xs text-ink">.env</code>.
+          </>
+        }
+        actions={
+          <button type="button" onClick={() => void load()} className="btn-secondary">
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+              strokeWidth={1.5}
+            />
+            Refresh
+          </button>
+        }
+      />
 
       {error && <ErrorBanner message={error} onRetry={() => void load()} />}
-      {maintenanceNotice && (
-        <div className="glass-card border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-200">
-          {maintenanceNotice}
-        </div>
-      )}
+      {maintenanceNotice && <div className="notice-ok">{maintenanceNotice}</div>}
 
-      <div className="glass-card p-5 space-y-3 text-sm">
-        <div className="flex justify-between gap-4 py-2 border-b border-slate-800">
-          <span className="text-slate-400">Application</span>
-          <span>{status ? `${status.app_name} v${status.version}` : "REPORADAR"}</span>
+      <section className="panel p-5 divide-y divide-rule text-xs">
+        <div className="flex justify-between gap-4 py-3 first:pt-0">
+          <span className="eyebrow text-[10px]">Application</span>
+          <span className="font-mono text-ink">
+            {status ? `${status.app_name} v${status.version}` : "REPORADAR"}
+          </span>
         </div>
-        <div className="flex justify-between gap-4 py-2 border-b border-slate-800">
-          <span className="text-slate-400">Backend GitHub Token</span>
-          <span className={status?.github_token_configured ? "text-emerald-400" : "text-amber-400"}>
+        <div className="flex justify-between gap-4 py-3">
+          <span className="eyebrow text-[10px]">Backend GitHub Token</span>
+          <span
+            className={`font-mono ${
+              status?.github_token_configured ? "text-accent" : "text-warn"
+            }`}
+          >
             {status?.github_token_configured
               ? "Configured (backend/.env)"
               : "Unauthenticated (60 req/hr limit)"}
           </span>
         </div>
-        <div className="flex justify-between gap-4 py-2 border-b border-slate-800">
-          <span className="text-slate-400">Cache TTL</span>
-          <span>{status ? `${Math.round(status.cache_ttl_seconds / 60)} minutes` : "15 minutes"}</span>
+        <div className="flex justify-between gap-4 py-3">
+          <span className="eyebrow text-[10px]">Cache TTL</span>
+          <span className="font-mono text-ink tabular-nums">
+            {status ? `${Math.round(status.cache_ttl_seconds / 60)} minutes` : "15 minutes"}
+          </span>
         </div>
-        <div className="flex justify-between gap-4 py-2 border-b border-slate-800">
-          <span className="text-slate-400">Local SQLite Storage</span>
-          <span>
+        <div className="flex justify-between gap-4 py-3">
+          <span className="eyebrow text-[10px]">Local SQLite Storage</span>
+          <span className="font-mono text-ink tabular-nums text-right">
             {status
-              ? `${formatBytes(status.db_size_bytes)} • ${status.tracked_repos_count} repos • ${status.snapshots_count} snapshots • ${status.saved_analyses_count} reports`
+              ? `${formatBytes(status.db_size_bytes)} · ${status.tracked_repos_count} repos · ${status.snapshots_count} snapshots · ${status.saved_analyses_count} reports`
               : "—"}
           </span>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 py-2 border-b border-slate-800">
-          <div>
-            <span className="text-slate-400 block">Optional Ollama Endpoint</span>
-            <span className="font-mono text-xs text-slate-300">
-              {status?.ollama_url ?? "http://localhost:11434"} ({status?.ollama_model ?? "llama3.2"})
+        <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+          <div className="space-y-0.5">
+            <span className="eyebrow text-[10px] block">Optional Ollama Endpoint</span>
+            <span className="font-mono text-[11px] text-ink-secondary">
+              {status?.ollama_url ?? "http://localhost:11434"} (
+              {status?.ollama_model ?? "llama3.2"})
             </span>
           </div>
           <button
+            type="button"
             onClick={() => void handleCheckOllama()}
             disabled={checkingOllama}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs"
+            className="btn-secondary py-1.5"
           >
-            {checkingOllama ? "Checking..." : "Test Ollama"}
+            {checkingOllama ? "Checking…" : "Test Ollama"}
           </button>
         </div>
         {ollamaCheck && (
-          <div
-            className={`p-2.5 rounded-lg text-xs ${
-              ollamaCheck.reachable
-                ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/30"
-                : "bg-amber-500/10 text-amber-200 border border-amber-500/30"
-            }`}
-          >
-            {ollamaCheck.reachable
-              ? `Ollama reachable! Models: ${ollamaCheck.models?.join(", ") || "none installed"}`
-              : `Ollama unreachable (optional): ${ollamaCheck.error || "connection refused"}`}
+          <div className="py-3">
+            <div className={ollamaCheck.reachable ? "notice-ok" : "notice-warn"}>
+              {ollamaCheck.reachable
+                ? `Ollama reachable. Models: ${ollamaCheck.models?.join(", ") || "none installed"}`
+                : `Ollama unreachable (optional): ${ollamaCheck.error || "connection refused"}`}
+            </div>
           </div>
         )}
-        <div className="flex justify-between gap-4 py-2">
-          <span className="text-slate-400">Last Successful Sync</span>
-          <span>
+        <div className="flex justify-between gap-4 py-3 last:pb-0">
+          <span className="eyebrow text-[10px]">Last Successful Sync</span>
+          <span className="font-mono text-ink tabular-nums">
             {status?.last_synced_at ? new Date(status.last_synced_at).toLocaleString() : "Never"}
           </span>
         </div>
-      </div>
+      </section>
 
-      <div className="glass-card p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-          <Database className="w-4 h-4 text-cyan-400" /> Database Backup & Snapshot Retention
-        </h2>
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
-          <p className="text-xs text-slate-400">
+      <section className="panel p-5 space-y-5">
+        <div className="eyebrow pb-2 border-b border-rule text-ink">
+          Database Backup & Snapshot Retention
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-rule">
+          <p className="text-xs text-ink-secondary">
             Download a consistent WAL-safe copy of your local SQLite database.
           </p>
-          <a
-            href="/api/settings/backup"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-xs font-medium"
-          >
-            <Download className="w-3.5 h-3.5" /> Download Backup (.db)
-          </a>
+          <button type="button" onClick={() => void handleDownloadBackup()} className="btn-primary">
+            <Download className="w-3.5 h-3.5" strokeWidth={1.5} /> Download Backup (.db)
+          </button>
         </div>
-        <div className="flex flex-wrap items-end gap-3 text-xs">
-          <label className="space-y-1">
-            <span className="text-slate-400 block">Delete snapshots older than (days)</span>
+        <div className="flex flex-wrap items-end gap-4 text-xs">
+          <label className="space-y-1.5">
+            <span className="eyebrow text-[10px] block">Older than (days)</span>
             <input
               type="number"
               min={1}
               max={3650}
               value={keepDays}
               onChange={(e) => setKeepDays(e.target.value)}
-              className="bg-[#080B12] border border-slate-800 rounded-lg px-2.5 py-1.5 w-28"
+              className="input-field font-mono tabular-nums py-1.5 w-28"
             />
           </label>
-          <label className="space-y-1">
-            <span className="text-slate-400 block">Always keep latest per repo</span>
+          <label className="space-y-1.5">
+            <span className="eyebrow text-[10px] block">Keep latest / repo</span>
             <input
               type="number"
               min={1}
               max={100}
               value={keepLatest}
               onChange={(e) => setKeepLatest(e.target.value)}
-              className="bg-[#080B12] border border-slate-800 rounded-lg px-2.5 py-1.5 w-28"
+              className="input-field font-mono tabular-nums py-1.5 w-28"
             />
           </label>
           <button
+            type="button"
             onClick={() => void handlePurgeSnapshots()}
             disabled={purging}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/25 hover:text-rose-200 disabled:opacity-50"
+            className="btn-secondary hover:border-danger hover:text-danger py-1.5"
           >
-            <Trash2 className="w-3.5 h-3.5" />
-            {purging ? "Purging..." : "Purge Old Snapshots"}
+            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+            {purging ? "Purging…" : "Purge Old Snapshots"}
           </button>
         </div>
-      </div>
+      </section>
 
       {status && status.recent_sync_logs.length > 0 && (
-        <div className="glass-card p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-slate-200">Recent Sync Logs</h2>
+        <section className="panel p-5 space-y-3">
+          <div className="eyebrow pb-2 border-b border-rule text-ink">Recent Sync Logs</div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="text-slate-400 border-b border-slate-800">
-                  <th className="py-2 pr-3">Time</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 pr-3">Repos</th>
-                  <th className="py-2 pr-3">Query / Error</th>
+                <tr className="eyebrow text-[10px] border-b border-rule">
+                  <th className="py-2 pr-3 font-normal">Time</th>
+                  <th className="py-2 pr-3 font-normal">Status</th>
+                  <th className="py-2 pr-3 font-normal text-right">Repos</th>
+                  <th className="py-2 pl-3 font-normal">Query / Error</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-rule">
                 {status.recent_sync_logs.map((log) => (
                   <tr key={log.id}>
-                    <td className="py-2 pr-3 whitespace-nowrap text-slate-400">
+                    <td className="py-2.5 pr-3 whitespace-nowrap font-mono text-[11px] text-ink-muted tabular-nums">
                       {new Date(log.synced_at).toLocaleString()}
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="py-2.5 pr-3">
                       <span
-                        className={
-                          log.status === "ok" ? "text-emerald-400" : "text-rose-400"
-                        }
+                        className={`font-mono text-[11px] uppercase ${
+                          log.status === "ok" ? "text-accent" : "text-danger"
+                        }`}
                       >
                         {log.status}
                       </span>
                     </td>
-                    <td className="py-2 pr-3">{log.repos_count}</td>
-                    <td className="py-2 pr-3 text-slate-300">
+                    <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-ink">
+                      {log.repos_count}
+                    </td>
+                    <td className="py-2.5 pl-3 text-ink-secondary">
                       {log.error_message || log.query}
                     </td>
                   </tr>
@@ -237,7 +257,7 @@ export function SettingsPage() {
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

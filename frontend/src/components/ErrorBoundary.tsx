@@ -38,18 +38,18 @@ export class ErrorBoundary extends Component<Props, State> {
   render(): ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="glass-card border-rose-500/40 bg-rose-500/10 p-6 space-y-3 text-sm text-rose-100">
-          <div className="flex items-center gap-2 font-semibold text-rose-300">
-            <AlertTriangle className="w-4 h-4" />
+        <div className="panel border-danger/40 border-l-2 border-l-danger p-6 space-y-3 text-sm text-ink">
+          <div className="flex items-center gap-2 font-medium text-danger">
+            <AlertTriangle className="w-4 h-4" strokeWidth={1.5} />
             <span>Something went wrong while rendering this view.</span>
           </div>
-          <p className="text-xs text-rose-200/80 break-words">{this.state.message}</p>
+          <p className="font-mono text-xs text-ink-secondary break-words">{this.state.message}</p>
           <button
             type="button"
             onClick={this.handleReset}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-xs font-medium"
+            className="btn-secondary"
           >
-            <RotateCw className="w-3.5 h-3.5" /> Try again
+            <RotateCw className="w-3.5 h-3.5" strokeWidth={1.5} /> Try again
           </button>
         </div>
       );

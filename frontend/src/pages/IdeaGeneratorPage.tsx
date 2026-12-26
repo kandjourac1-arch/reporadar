@@ -1,25 +1,20 @@
-import { useEffect, useState } from "react";
-import { Download, Lightbulb } from "lucide-react";
+import { useState } from "react";
+import { Download } from "lucide-react";
 import { api } from "../api/client";
-import type { IdeaProposal, RepositorySummary } from "../types";
+import type { IdeaProposal } from "../types";
+import { RepositoryPicker } from "../components/RepositoryPicker";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { PageHeader } from "../components/PageHeader";
 import { triggerTextDownload } from "../utils/format";
 
 export function IdeaGeneratorPage() {
-  const [trackedRepos, setTrackedRepos] = useState<RepositorySummary[]>([]);
+  const [showPicker, setShowPicker] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [manualInput, setManualInput] = useState("");
   const [useOllama, setUseOllama] = useState(false);
   const [ideas, setIdeas] = useState<IdeaProposal[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api
-      .getTrending(new URLSearchParams({ page: "1", page_size: "24", sort_by: "viral" }))
-      .then((res) => setTrackedRepos(res.items))
-      .catch(() => undefined);
-  }, []);
 
   const toggleRepo = (fullName: string) => {
     setSelected((prev) =>
@@ -79,88 +74,85 @@ export function IdeaGeneratorPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Idea Generator</h1>
-          <p className="text-sm text-slate-400">
-            Synthesize original software concepts from combinations of tracked repositories.
-          </p>
-        </div>
-        {ideas.length > 0 && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={exportMarkdown}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
-            >
-              <Download className="w-3.5 h-3.5" /> Export MD
-            </button>
-            <button
-              onClick={() =>
-                triggerTextDownload(
-                  "reporadar-ideas.json",
-                  JSON.stringify(ideas, null, 2),
-                  "application/json"
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
-            >
-              <Download className="w-3.5 h-3.5" /> Export JSON
-            </button>
-          </div>
-        )}
-      </div>
+      <PageHeader
+        index="05"
+        section="Research"
+        title="Idea Generator"
+        description="Synthesize original software concepts from combinations of tracked repositories."
+        actions={
+          ideas.length > 0 ? (
+            <>
+              <button type="button" onClick={exportMarkdown} className="btn-secondary">
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} /> Export MD
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerTextDownload(
+                    "reporadar-ideas.json",
+                    JSON.stringify(ideas, null, 2),
+                    "application/json"
+                  )
+                }
+                className="btn-secondary"
+              >
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} /> Export JSON
+              </button>
+            </>
+          ) : undefined
+        }
+      />
 
-      <div className="glass-card p-4 space-y-4">
-        {trackedRepos.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs uppercase tracking-wider text-slate-400">
-              Select tracked repositories ({selected.length}/10 selected)
-            </p>
-            <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
-              {trackedRepos.map((r) => {
-                const active = selected.includes(r.full_name);
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => toggleRepo(r.full_name)}
-                    className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
-                      active
-                        ? "bg-indigo-600/30 border-indigo-400 text-indigo-200"
-                        : "bg-[#080B12] border-slate-800 text-slate-300 hover:border-slate-600"
-                    }`}
-                  >
-                    {r.full_name}
-                  </button>
-                );
-              })}
+      <div className="panel p-5 space-y-4">
+        {(
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <p className="eyebrow">Select tracked repositories</p>
+              <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                {selected.length} / 10
+              </span>
             </div>
+            <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
+              {selected.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => toggleRepo(name)}
+                    className="px-2.5 py-1 rounded-[2px] font-mono text-[11px] border border-accent bg-accent/[0.1] text-ink"
+                  >
+                    {name} ×
+                  </button>
+              ))}
+            </div>
+            <button type="button" className="btn-secondary" onClick={() => setShowPicker(!showPicker)}>
+              {showPicker ? "Close picker" : "Browse repositories"}
+            </button>
+            {showPicker && <RepositoryPicker onSelect={(repo) => toggleRepo(repo.full_name)} />}
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-rule">
           <input
             value={manualInput}
             onChange={(e) => setManualInput(e.target.value)}
             placeholder="Optional extra tracked repos (owner/repo1, owner/repo2)"
-            className="flex-1 min-w-[240px] bg-[#080B12] border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+            className="input-field flex-1 min-w-[240px] font-mono text-xs"
           />
-          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer whitespace-nowrap">
             <input
               type="checkbox"
               checked={useOllama}
               onChange={(e) => setUseOllama(e.target.checked)}
-              className="rounded border-slate-700"
             />
-            Optional local Ollama
+            Local Ollama
           </label>
           <button
+            type="button"
             onClick={() => void handleGenerate()}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-sm font-medium"
+            className="btn-primary"
           >
-            <Lightbulb className="w-4 h-4" />
-            {loading ? "Generating..." : "Generate Ideas"}
+            {loading ? "Generating…" : "Generate Ideas"}
           </button>
         </div>
       </div>
@@ -169,74 +161,73 @@ export function IdeaGeneratorPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {ideas.map((idea) => (
-          <div key={idea.name} className="glass-card p-5 space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-bold text-indigo-300">{idea.name}</h2>
-                <p className="text-[11px] text-slate-500">
-                  {idea.used_ollama ? "Generated via local Ollama" : "Deterministic synthesis"} •
-                  Based on {idea.source_repos.join(", ")}
+          <article key={idea.name} className="panel p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-rule">
+              <div className="space-y-1">
+                <h2 className="font-display text-2xl font-normal text-ink">{idea.name}</h2>
+                <p className="font-mono text-[10px] text-ink-muted">
+                  {idea.used_ollama ? "Ollama synthesis" : "Deterministic synthesis"} ·{" "}
+                  {idea.source_repos.join(", ")}
                 </p>
               </div>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-xs text-cyan-300 whitespace-nowrap">
-                {idea.difficulty}
-              </span>
+              <span className="tag-flat shrink-0">{idea.difficulty}</span>
             </div>
 
-            <p className="text-sm text-slate-300">{idea.description}</p>
+            <p className="text-[13px] text-ink-secondary leading-relaxed">{idea.description}</p>
 
-            <div className="text-xs text-slate-400 space-y-1.5">
-              <p>
-                <strong className="text-slate-200">Problem:</strong> {idea.problem_solved}
-              </p>
-              <p>
-                <strong className="text-slate-200">Audience:</strong> {idea.target_audience}
-              </p>
-              <p>
-                <strong className="text-slate-200">Differentiation:</strong> {idea.differentiation}
-              </p>
-              <p>
-                <strong className="text-slate-200">Architecture:</strong> {idea.architecture}
-              </p>
-              <p>
-                <strong className="text-slate-200">MVP:</strong> {idea.mvp}
-              </p>
-            </div>
+            <dl className="divide-y divide-rule border-y border-rule text-xs">
+              {[
+                ["Problem", idea.problem_solved],
+                ["Audience", idea.target_audience],
+                ["Differentiation", idea.differentiation],
+                ["Architecture", idea.architecture],
+                ["MVP", idea.mvp],
+              ].map(([label, value]) => (
+                <div key={label} className="py-2 grid grid-cols-[108px_1fr] gap-3">
+                  <dt className="eyebrow text-[9px] pt-0.5">{label}</dt>
+                  <dd className="text-ink leading-relaxed">{value}</dd>
+                </div>
+              ))}
+            </dl>
 
             {idea.features.length > 0 && (
-              <div>
-                <h3 className="text-[11px] uppercase tracking-wider text-indigo-400 font-semibold mb-1">
-                  Features
-                </h3>
-                <ul className="list-disc list-inside text-xs text-slate-300 space-y-0.5">
+              <div className="space-y-1.5">
+                <h3 className="eyebrow text-accent">Features</h3>
+                <ul className="space-y-1 text-xs text-ink-secondary">
                   {idea.features.map((f) => (
-                    <li key={f}>{f}</li>
+                    <li key={f} className="flex gap-2">
+                      <span className="font-mono text-ink-muted">—</span>
+                      <span>{f}</span>
+                    </li>
                   ))}
                 </ul>
               </div>
             )}
 
             {idea.roadmap.length > 0 && (
-              <div>
-                <h3 className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold mb-1">
-                  Roadmap
-                </h3>
-                <ul className="list-disc list-inside text-xs text-slate-300 space-y-0.5">
-                  {idea.roadmap.map((step) => (
-                    <li key={step}>{step}</li>
+              <div className="space-y-1.5">
+                <h3 className="eyebrow">Roadmap</h3>
+                <ol className="space-y-1 text-xs text-ink-secondary">
+                  {idea.roadmap.map((step, idx) => (
+                    <li key={step} className="flex gap-2.5">
+                      <span className="font-mono text-[10px] text-ink-muted tabular-nums pt-0.5">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      <span>{step}</span>
+                    </li>
                   ))}
-                </ul>
+                </ol>
               </div>
             )}
 
             <div className="flex flex-wrap gap-1.5 pt-1">
               {idea.technologies.map((t) => (
-                <span key={t} className="px-2 py-0.5 rounded bg-slate-800 text-xs text-slate-300">
+                <span key={t} className="tag-flat">
                   {t}
                 </span>
               ))}
             </div>
-          </div>
+          </article>
         ))}
       </div>
     </div>

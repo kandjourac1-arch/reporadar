@@ -1,8 +1,9 @@
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from app.db import get_db
-from app.schemas import DashboardStats
+from app.schemas import DashboardStats, UserProfile
+from app.services.auth import get_current_user
 from app.services.repo_store import get_last_sync_time, get_star_timeline, query_repositories
 from app.services.trend_detector import detect_trends
 
@@ -10,7 +11,7 @@ router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
 
 @router.get("", response_model=DashboardStats)
-def get_dashboard() -> DashboardStats:
+def get_dashboard(user: UserProfile = Depends(get_current_user)) -> DashboardStats:
     cutoff_24h = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     with get_db() as conn:
         tracked = int(conn.execute("SELECT COUNT(*) FROM repositories").fetchone()[0])
@@ -28,17 +29,18 @@ def get_dashboard() -> DashboardStats:
             ).fetchone()[0]
         )
         analyzed = int(conn.execute("SELECT COUNT(*) FROM repo_analyses").fetchone()[0])
-        collections = int(conn.execute("SELECT COUNT(*) FROM collections").fetchone()[0])
+        collections = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM collections WHERE workspace_id = ?",
+                (user.workspace_id,),
+            ).fetchone()[0]
+        )
 
     all_repos, _ = query_repositories(page=1, page_size=500, sort_by="stars")
     lang_counts = Counter(r.language for r in all_repos if r.language)
     top_languages = [{"language": k, "count": v} for k, v in lang_counts.most_common(6)]
 
-    top_projects = sorted(
-        all_repos,
-        key=lambda r: (r.viral_score.total_score if r.viral_score else 0.0, r.stars),
-        reverse=True,
-    )[:6]
+    top_projects, _ = query_repositories(period="week", sort_by="viral", page_size=6)
 
     trends = detect_trends(all_repos)[:6]
 

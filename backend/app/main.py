@@ -1,6 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -13,15 +13,18 @@ from app.routers import (
     digests,
     ideas,
     intelligence,
+    repositories,
     settings as settings_router,
     trending,
     trends,
 )
+from app.services.auth import validate_auth_configuration
 from app.services.scheduler import auto_sync_loop
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    validate_auth_configuration()
     init_db()
     stop_event = asyncio.Event()
     task: asyncio.Task | None = None
@@ -46,24 +49,64 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"
+    )
+    response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    path = request.url.path
+    if path.startswith(("/api/auth", "/api/settings/backup", "/api/billing")):
+        response.headers.setdefault("Cache-Control", "no-store")
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip().lower()
+    if proto == "https":
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 app.include_router(auth.router)
 app.include_router(dashboard.router)
 app.include_router(trending.router)
 app.include_router(intelligence.router)
+app.include_router(repositories.router)
 app.include_router(trends.router)
 app.include_router(ideas.router)
 app.include_router(collections.router)
 app.include_router(digests.router)
 app.include_router(billing.router)
 app.include_router(settings_router.router)
+
+
+@app.get("/", include_in_schema=False)
+def root() -> dict:
+    return {
+        "app": settings.app_name,
+        "version": settings.app_version,
+        "status": "ok",
+        "docs_url": "/docs",
+        "health_url": "/api/health",
+        "message": "REPORADAR API is running. Open /docs for Swagger UI or use the frontend web app (port 5173 via start-frontend.bat).",
+    }
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    return Response(status_code=204)
 
 
 @app.get("/api/health")

@@ -3,19 +3,20 @@ import type { ReactNode } from "react";
 interface Props {
   label: string;
   value: string | number;
-  icon: ReactNode;
+  icon?: ReactNode;
   sub?: string;
 }
 
-export function StatCard({ label, value, icon, sub }: Props) {
+export function StatCard({ label, value, sub }: Props) {
   return (
-    <div className="glass-card p-4 flex items-start justify-between hover:border-indigo-500/40 transition-colors">
-      <div>
-        <p className="text-xs uppercase tracking-wider text-slate-400">{label}</p>
-        <p className="text-2xl font-bold mt-1 text-slate-50">{value}</p>
-        {sub && <p className="text-xs text-slate-400 mt-1">{sub}</p>}
-      </div>
-      <div className="p-2.5 rounded-lg bg-indigo-500/10 text-indigo-400">{icon}</div>
+    <div className="group py-5 px-1 sm:px-5 first:sm:pl-0 last:sm:pr-0 flex flex-col justify-between gap-2 min-w-0">
+      <p className="eyebrow flex items-center gap-2"><span className="h-1.5 w-1.5 rounded-full bg-accent/70" />{label}</p>
+      <p className="font-display text-[38px] md:text-[46px] leading-none font-semibold tracking-[-0.045em] text-ink tabular-nums">
+        {value}
+      </p>
+      <p className="font-mono text-[11px] text-ink-muted min-h-[16px] truncate">
+        {sub || "—"}
+      </p>
     </div>
   );
 }

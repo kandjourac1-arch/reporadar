@@ -9,18 +9,19 @@ export function ErrorBanner({ message, onRetry }: Props) {
   return (
     <div
       role="alert"
-      className="glass-card border-rose-500/40 bg-rose-500/10 p-3 flex flex-wrap items-center justify-between gap-2 text-sm text-rose-200"
+      className="border border-danger/30 border-l-2 border-l-danger bg-danger/[0.06] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-ink"
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+        <AlertTriangle className="w-3.5 h-3.5 text-danger shrink-0" strokeWidth={1.5} />
         <span className="break-words">{message}</span>
       </div>
       {onRetry && (
         <button
+          type="button"
           onClick={onRetry}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-xs font-medium shrink-0"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-danger/40 hover:border-danger bg-surface text-[11px] font-mono text-danger shrink-0 rounded-[2px] transition-colors"
         >
-          <RotateCw className="w-3 h-3" /> Retry
+          <RotateCw className="w-3 h-3" strokeWidth={1.5} /> Retry
         </button>
       )}
     </div>

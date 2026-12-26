@@ -135,3 +135,30 @@ async def test_github_client_handles_malformed_json():
         with pytest.raises(GitHubAPIError) as exc_info:
             await client.get_repo("acme", "demo")
         assert exc_info.value.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_github_client_repository_search_builds_safe_query_and_paginates():
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update({key: value for key, value in request.url.params.items()})
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json", "X-RateLimit-Remaining": "42"},
+            json={"total_count": 1, "items": [{"id": 7, "full_name": "acme/demo"}]},
+        )
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = GitHubClient(client=http)
+        items, total, meta = await client.search_repositories(
+            "acme/demo", page=2, per_page=8, language="Python\"",
+        )
+
+    assert len(items) == 1
+    assert total == 1
+    assert meta["rate_limit_remaining"] == 42
+    assert seen["q"] == "repo:acme/demo language:\"Python\""
+    assert seen["page"] == "2"
+    assert seen["per_page"] == "8"

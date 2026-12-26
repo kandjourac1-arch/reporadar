@@ -62,6 +62,20 @@ class TrendingResponse(BaseModel):
     available_categories: list[str] = []
 
 
+class RepositorySearchResponse(BaseModel):
+    """Search results from the local index and, when enabled, GitHub."""
+
+    items: list[RepositorySummary]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int = 1
+    source: str = "all"
+    offline_mode: bool = False
+    rate_limit_remaining: int | None = None
+    message: str | None = None
+
+
 class SyncRequest(BaseModel):
     period: str = Field(default="week", pattern="^(day|week|month)$")
     language: str | None = Field(default=None, max_length=60)
@@ -368,6 +382,13 @@ class PlanSimulateRequest(BaseModel):
 class AuthRegisterRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
     password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Password cannot be blank.")
+        return value
 
 
 class AuthLoginRequest(BaseModel):
