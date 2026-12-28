@@ -101,9 +101,9 @@ if errorlevel 1 (
     )
 )
 
-if not exist ".env" if exist "..\.env.example" (
-    echo [INFO] Creating backend\.env from .env.example...
-    copy /Y "..\.env.example" ".env" >nul
+if not exist ".env" if exist ".env.example" (
+    echo [INFO] Creating backend\.env from backend\.env.example...
+    copy /Y ".env.example" ".env" >nul
 )
 
 echo [INFO] Backend URL:  http://127.0.0.1:8000

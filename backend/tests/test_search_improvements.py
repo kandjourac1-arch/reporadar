@@ -54,7 +54,12 @@ def _raw_repo(repo_id: int, full_name: str, stars: int, forks: int, **extra) -> 
 
 @pytest.fixture
 def temp_db(tmp_path, monkeypatch):
+    from app.services.security import reset_all_limiters
+
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "test.db"))
+    monkeypatch.setattr(settings, "auth_required", False)
+    monkeypatch.setattr(settings, "enforce_plans", False)
+    reset_all_limiters()
     init_db()
     return tmp_path
 

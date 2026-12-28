@@ -1,6 +1,6 @@
 import math
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.schemas import RepositorySearchResponse, UserProfile
 from app.services.auth import get_current_user
@@ -25,14 +25,16 @@ from app.services.github_client import GitHubAPIError, GitHubClient
 from app.services.repo_store import (
     get_repositories_by_ids,
     query_repositories,
-    upsert_repository,
+    upsert_many_repositories,
 )
+from app.services.security import get_client_ip, search_limiter
 
 router = APIRouter(prefix="/api/repositories", tags=["Repositories"])
 
 
 @router.get("/discover", response_model=DiscoveryResponse)
 async def discover_repositories(
+    request: Request,
     provider: DiscoveryProvider,
     q: str = Query(..., min_length=2, max_length=120),
     page: int = Query(default=1, ge=1, le=100),
@@ -42,6 +44,10 @@ async def discover_repositories(
     min_stars: int = Query(default=0, ge=0, le=10_000_000),
     _: UserProfile = Depends(get_current_user),
 ) -> DiscoveryResponse:
+    search_limiter.check(
+        f"discover:{get_client_ip(request)}",
+        "Too many discovery searches. Please wait before retrying.",
+    )
     query = " ".join(q.split())
     if len(query) < 2:
         raise HTTPException(status_code=422, detail="Enter at least two characters.")
@@ -73,10 +79,15 @@ def detect_repository(
 
 @router.get("/resolve", response_model=ResolvedRepository)
 async def resolve_detected_repository(
+    request: Request,
     q: str = Query(..., min_length=2, max_length=500),
     _: UserProfile = Depends(get_current_user),
 ) -> ResolvedRepository:
     """Resolve a repository URL/identifier into live metadata from its platform."""
+    search_limiter.check(
+        f"resolve:{get_client_ip(request)}",
+        "Too many repository lookups. Please wait before retrying.",
+    )
     reference = detect_repository_reference(q)
     if reference is None:
         raise HTTPException(
@@ -96,6 +107,7 @@ async def resolve_detected_repository(
 
 @router.get("/search-all", response_model=UnifiedSearchResponse)
 async def search_all_repositories(
+    request: Request,
     q: str = Query(..., min_length=2, max_length=300),
     page: int = Query(default=1, ge=1, le=100),
     page_size: int = Query(default=12, ge=1, le=50),
@@ -105,6 +117,10 @@ async def search_all_repositories(
     _: UserProfile = Depends(get_current_user),
 ) -> UnifiedSearchResponse:
     """Search every supported platform at once, or resolve a pasted repository link."""
+    search_limiter.check(
+        f"search-all:{get_client_ip(request)}",
+        "Too many cross-platform searches. Please wait before retrying.",
+    )
     query = " ".join(q.split())
     if len(query) < 2:
         raise HTTPException(status_code=422, detail="Enter at least two characters to search.")
@@ -125,6 +141,7 @@ async def search_all_repositories(
 
 @router.get("/search", response_model=RepositorySearchResponse)
 async def search_repositories(
+    request: Request,
     q: str = Query(..., min_length=2, max_length=500),
     source: str = Query(default="all", pattern="^(all|tracked)$"),
     language: str | None = Query(default=None, max_length=60),
@@ -136,6 +153,10 @@ async def search_repositories(
     _: UserProfile = Depends(get_current_user),
 ) -> RepositorySearchResponse:
     """Find tracked repositories or search GitHub and cache the result locally."""
+    search_limiter.check(
+        f"search:{get_client_ip(request)}",
+        "Too many repository searches. Please wait before retrying.",
+    )
     clean_query = " ".join(q.strip().split())
     if not clean_query:
         raise HTTPException(status_code=422, detail="Search query cannot be empty.")
@@ -187,11 +208,11 @@ async def search_repositories(
         *,
         offline_mode: bool = False,
         message: str | None = None,
+        observed_at: str | None = None,
     ) -> RepositorySearchResponse:
         valid_raw = [raw for raw in raw_items if isinstance(raw, dict)]
-        for raw in valid_raw:
-            if raw.get("id") and raw.get("full_name"):
-                upsert_repository(raw)
+        # Cached pages keep the date they were fetched: they are not a new observation.
+        upsert_many_repositories(valid_raw, synced_at=observed_at)
         ids = [int(raw["id"]) for raw in valid_raw if raw.get("id")]
         by_id = get_repositories_by_ids(ids)
         items = [by_id[repo_id] for repo_id in ids if repo_id in by_id]
@@ -214,6 +235,7 @@ async def search_repositories(
             list(cached_payload.get("items", [])),
             int(cached_payload.get("total") or 0),
             cached_payload.get("rate_limit_remaining"),
+            observed_at=cached_payload.get("cached_at"),
         )
 
     try:
@@ -239,6 +261,7 @@ async def search_repositories(
                 int(cached_payload.get("total") or 0),
                 cached_payload.get("rate_limit_remaining"),
                 offline_mode=True,
+                observed_at=cached_payload.get("cached_at"),
                 message=(
                     "GitHub is unavailable or rate-limited right now; "
                     "showing cached results for this search."

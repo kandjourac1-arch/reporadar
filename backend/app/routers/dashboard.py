@@ -1,4 +1,3 @@
-from collections import Counter
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends
 from app.db import get_db
@@ -11,7 +10,7 @@ router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
 
 @router.get("", response_model=DashboardStats)
-def get_dashboard(user: UserProfile = Depends(get_current_user)) -> DashboardStats:
+def get_dashboard(_: UserProfile = Depends(get_current_user)) -> DashboardStats:
     cutoff_24h = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     with get_db() as conn:
         tracked = int(conn.execute("SELECT COUNT(*) FROM repositories").fetchone()[0])
@@ -29,16 +28,19 @@ def get_dashboard(user: UserProfile = Depends(get_current_user)) -> DashboardSta
             ).fetchone()[0]
         )
         analyzed = int(conn.execute("SELECT COUNT(*) FROM repo_analyses").fetchone()[0])
-        collections = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM collections WHERE workspace_id = ?",
-                (user.workspace_id,),
-            ).fetchone()[0]
-        )
+        collections = int(conn.execute("SELECT COUNT(*) FROM collections").fetchone()[0])
+        top_languages = [
+            {"language": row["language"], "count": int(row["total"])}
+            for row in conn.execute(
+                """
+                SELECT language, COUNT(*) AS total FROM repositories
+                WHERE language IS NOT NULL AND language != ''
+                GROUP BY language ORDER BY total DESC, language ASC LIMIT 6
+                """
+            ).fetchall()
+        ]
 
     all_repos, _ = query_repositories(page=1, page_size=500, sort_by="stars")
-    lang_counts = Counter(r.language for r in all_repos if r.language)
-    top_languages = [{"language": k, "count": v} for k, v in lang_counts.most_common(6)]
 
     top_projects, _ = query_repositories(period="week", sort_by="viral", page_size=6)
 

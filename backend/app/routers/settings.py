@@ -1,35 +1,55 @@
-import os
+import json
 import sqlite3
-import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
+
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
+
 from app.config import settings
 from app.db import get_db, get_db_path, init_db
 from app.schemas import SettingsStatus, SnapshotPurgeRequest, SnapshotPurgeResponse, UserProfile
 from app.services.auth import get_current_user, require_admin
 from app.services.billing import get_effective_plan_key
-from app.services.repo_store import get_last_sync_time, list_sync_logs, purge_old_snapshots
-from app.services.security import validate_service_url
+from app.services.repo_store import (
+    compact_database,
+    get_last_sync_time,
+    list_sync_logs,
+    purge_old_snapshots,
+)
+from app.services.security import safe_filename, validate_service_url
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
+# Tables intentionally excluded from the portable JSON export: credentials, sessions,
+# password hashes, the generated auth pepper, and external billing identifiers/ledger.
+_EXPORT_TABLES = (
+    "repositories",
+    "repo_snapshots",
+    "repo_analyses",
+    "collections",
+    "collection_items",
+    "sync_logs",
+    "digests",
+    "discovery_cache",
+)
 
-def _safe_unlink(path: str) -> None:
-    if os.path.exists(path):
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+
+def _is_admin(user: UserProfile) -> bool:
+    return (not settings.auth_required) or user.role in ("owner", "admin")
+
+
+def _db_size_bytes() -> int:
+    db_path = get_db_path()
+    if not db_path.exists():
+        return 0
+    return int(db_path.stat().st_size)
 
 
 @router.get("/status", response_model=SettingsStatus)
 def get_status(user: UserProfile = Depends(get_current_user)) -> SettingsStatus:
-    db_path = get_db_path()
-    db_size = db_path.stat().st_size if db_path.exists() else 0
-    is_admin = (not settings.auth_required) or user.role in ("owner", "admin")
+    is_admin = _is_admin(user)
     with get_db() as conn:
         tracked = int(conn.execute("SELECT COUNT(*) FROM repositories").fetchone()[0])
         analyses = int(conn.execute("SELECT COUNT(*) FROM repo_analyses").fetchone()[0])
@@ -46,9 +66,9 @@ def get_status(user: UserProfile = Depends(get_current_user)) -> SettingsStatus:
         tracked_repos_count=tracked,
         saved_analyses_count=analyses,
         snapshots_count=snapshots,
-        db_size_bytes=db_size,
+        db_size_bytes=_db_size_bytes(),
         recent_sync_logs=list_sync_logs(limit=10) if is_admin else [],
-        current_plan=get_effective_plan_key(workspace_id=user.workspace_id),
+        current_plan=get_effective_plan_key(),
         enforce_plans=settings.enforce_plans,
     )
 
@@ -82,45 +102,76 @@ def purge_snapshots(
     req: SnapshotPurgeRequest,
     _: UserProfile = Depends(require_admin),
 ) -> SnapshotPurgeResponse:
+    if not req.confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="Confirmation required: set confirm=true to delete old snapshots.",
+        )
     deleted, remaining = purge_old_snapshots(
         keep_days=req.keep_days,
         keep_latest_per_repo=req.keep_latest_per_repo,
     )
-    db_path = get_db_path()
-    db_size = db_path.stat().st_size if db_path.exists() else 0
     return SnapshotPurgeResponse(
         deleted_snapshots=deleted,
         remaining_snapshots=remaining,
-        db_size_bytes=db_size,
+        db_size_bytes=_db_size_bytes(),
     )
 
 
-@router.get("/backup")
-def download_backup(
-    background_tasks: BackgroundTasks,
-    _: UserProfile = Depends(require_admin),
-) -> FileResponse:
-    db_path = get_db_path()
-    if not db_path.exists():
+@router.post("/maintenance/compact")
+def compact_database_endpoint(_: UserProfile = Depends(require_admin)) -> dict:
+    if not get_db_path().exists():
         init_db()
-
-    fd, temp_path = tempfile.mkstemp(suffix=".db")
-    os.close(fd)
     try:
-        with closing(sqlite3.connect(db_path, timeout=10.0)) as src:
-            with closing(sqlite3.connect(temp_path, timeout=10.0)) as dst:
-                src.backup(dst)
-    except Exception:
-        _safe_unlink(temp_path)
-        raise
+        size_before = _db_size_bytes()
+        result = compact_database()
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=503, detail="Database maintenance failed.") from exc
+    return {
+        "status": "ok",
+        "size_before_bytes": size_before,
+        "db_size_bytes": result.get("db_size_bytes", _db_size_bytes()),
+    }
 
-    background_tasks.add_task(_safe_unlink, temp_path)
+
+@router.get("/export")
+def export_data(_: UserProfile = Depends(require_admin)) -> JSONResponse:
+    """Download application data as JSON without credentials, sessions or secrets."""
+    if not get_db_path().exists():
+        init_db()
+    conn = sqlite3.connect(get_db_path(), timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        existing = {
+            str(r["name"])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        data: dict[str, object] = {
+            "format": "reporadar-export",
+            "version": 2,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "app_version": settings.app_version,
+            "tables": {},
+        }
+        tables: dict[str, list[dict]] = {}
+        for table in _EXPORT_TABLES:
+            if table not in existing:
+                tables[table] = []
+                continue
+            rows = conn.execute(f'SELECT * FROM "{table}" ORDER BY rowid ASC').fetchall()
+            tables[table] = [dict(r) for r in rows]
+        data["tables"] = tables
+    finally:
+        conn.close()
+
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return FileResponse(
-        path=temp_path,
-        media_type="application/x-sqlite3",
-        filename=f"reporadar-backup-{stamp}.db",
+    filename = f"reporadar-export-{safe_filename(stamp, fallback='data')}.json"
+    return JSONResponse(
+        content=data,
         headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },

@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.db import init_db
@@ -20,6 +21,10 @@ from app.routers import (
 )
 from app.services.auth import validate_auth_configuration
 from app.services.scheduler import auto_sync_loop
+from app.services.security import host_allowed, origin_allowed
+
+_WEBHOOK_PREFIX = "/api/billing/webhooks/"
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 @asynccontextmanager
@@ -47,12 +52,34 @@ app = FastAPI(
     version=settings.app_version,
     description="GitHub Trend Intelligence Platform — Local-first, open source.",
     lifespan=lifespan,
+    docs_url="/docs" if settings.enable_docs else None,
+    redoc_url="/redoc" if settings.enable_docs else None,
+    openapi_url="/openapi.json" if settings.enable_docs else None,
 )
+
+
+def _reject_untrusted_request(request: Request) -> JSONResponse | None:
+    """Block DNS rebinding and cross-site writes for every route, signed in or not.
+
+    With AUTH_REQUIRED=false there is no session or CSRF token to check, so without this any
+    website open in the owner's browser could modify the local instance.
+    """
+    path = request.url.path
+    if path.startswith(_WEBHOOK_PREFIX) or path == "/api/health":
+        return None  # webhooks are authenticated by their signature
+    if not host_allowed(request):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Unknown Host header. Add this host name to ALLOWED_HOSTS to accept it."},
+        )
+    if request.method.upper() not in _SAFE_METHODS and not origin_allowed(request):
+        return JSONResponse(status_code=403, content={"detail": "Cross-origin request rejected."})
+    return None
 
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    response = await call_next(request)
+    response = _reject_untrusted_request(request) or await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -61,7 +88,7 @@ async def add_security_headers(request: Request, call_next):
     )
     response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
     path = request.url.path
-    if path.startswith(("/api/auth", "/api/settings/backup", "/api/billing")):
+    if path.startswith(("/api/auth", "/api/settings/export", "/api/settings/maintenance", "/api/billing")):
         response.headers.setdefault("Cache-Control", "no-store")
     proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip().lower()
     if proto == "https":
@@ -76,7 +103,7 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Accept"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-CSRF-Token"],
 )
 
 app.include_router(auth.router)

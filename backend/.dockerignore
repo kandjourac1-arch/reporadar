@@ -1,0 +1,14 @@
+# Secrets, local data and the Windows virtualenv must never enter the build context.
+.venv
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.bak
+backups
+tests
+__pycache__
+**/__pycache__
+.pytest_cache
+*.log

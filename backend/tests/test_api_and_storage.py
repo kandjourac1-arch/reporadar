@@ -12,16 +12,22 @@ from app.services.repo_store import get_snapshots_for_repo, upsert_repository
 
 
 def _setup_temp_db():
-    prev = settings.database_path
+    prev = (
+        settings.database_path,
+        settings.auth_required,
+        settings.enforce_plans,
+    )
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     settings.database_path = path
+    settings.auth_required = False
+    settings.enforce_plans = False
     init_db()
     return prev, path
 
 
-def _cleanup_temp_db(prev: str, path: str) -> None:
-    settings.database_path = prev
+def _cleanup_temp_db(prev, path: str) -> None:
+    settings.database_path, settings.auth_required, settings.enforce_plans = prev
     for suffix in ("", "-wal", "-shm"):
         candidate = path + suffix
         if os.path.exists(candidate):
@@ -147,10 +153,33 @@ def test_full_api_and_storage_flow():
         assert body["tracked_repos_count"] == 2
         assert body["snapshots_count"] == 3
 
-        # SQLite online backup returns a valid SQLite 3 database
-        backup = client.get("/api/settings/backup")
-        assert backup.status_code == 200
-        assert backup.content.startswith(b"SQLite format 3\x00")
+        # Portable JSON export replaces the old raw-.db download and excludes secrets.
+        assert client.get("/api/settings/backup").status_code == 404
+        export = client.get("/api/settings/export")
+        assert export.status_code == 200
+        assert "attachment;" in export.headers.get("content-disposition", "")
+        assert "no-store" in export.headers.get("cache-control", "")
+        exported = export.json()
+        assert exported["format"] == "reporadar-export"
+        assert set(exported["tables"].keys()) == {
+            "repositories",
+            "repo_snapshots",
+            "repo_analyses",
+            "collections",
+            "collection_items",
+            "sync_logs",
+            "digests",
+            "discovery_cache",
+        }
+        assert len(exported["tables"]["repositories"]) == 2
+        for forbidden in ("users", "sessions", "app_meta", "license_state", "billing_events"):
+            assert forbidden not in exported["tables"]
+
+        # Explicit VACUUM endpoint keeps the database healthy.
+        compact = client.post("/api/settings/maintenance/compact")
+        assert compact.status_code == 200
+        assert compact.json()["status"] == "ok"
+        assert compact.json()["db_size_bytes"] > 0
     finally:
         _cleanup_temp_db(prev, db_path)
 
@@ -164,9 +193,15 @@ def test_snapshot_retention_purge_preserves_latest():
             upsert_repository(_raw_repo(401, "org/history-repo", 100 + idx * 10, 10 + idx), synced_at=ts)
 
         client = TestClient(app)
-        res = client.post(
+        # Destructive purge requires explicit confirmation.
+        unconfirmed = client.post(
             "/api/settings/maintenance/purge-snapshots",
             json={"keep_days": 90, "keep_latest_per_repo": 2},
+        )
+        assert unconfirmed.status_code == 400
+        res = client.post(
+            "/api/settings/maintenance/purge-snapshots",
+            json={"keep_days": 90, "keep_latest_per_repo": 2, "confirm": True},
         )
         assert res.status_code == 200
         data = res.json()

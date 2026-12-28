@@ -3,7 +3,7 @@
 import asyncio
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import quote, unquote, urlsplit
 
@@ -13,8 +13,8 @@ from pydantic import BaseModel, Field
 from app.config import settings
 from app.db import get_db
 from app.services.github_client import GitHubAPIError, GitHubClient
-from app.services.search_query import relevance_score
-from app.services.security import sanitize_http_url
+from app.services.search_query import parse_search_query, relevance_score
+from app.services.security import same_origin_redirect, sanitize_http_url, validate_service_url
 
 PlatformProvider = Literal["github", "gitlab", "bitbucket", "codeberg", "gitea"]
 DiscoveryProvider = Literal["gitlab", "bitbucket", "codeberg", "gitea"]
@@ -97,6 +97,19 @@ _GITLAB_ROUTE_SEGMENTS = frozenset(
 )
 
 _CACHE_TTL_SECONDS = 300
+# Older pages are no longer a useful offline fallback; without a limit every distinct search
+# would stay in the database forever.
+_CACHE_RETENTION_DAYS = 30
+
+
+def _store_cache(cache_key: str, payload: str, cached_at: str) -> None:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=_CACHE_RETENTION_DAYS)).isoformat()
+    with get_db() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO discovery_cache (cache_key, payload, cached_at) VALUES (?, ?, ?)",
+            (cache_key, payload, cached_at),
+        )
+        conn.execute("DELETE FROM discovery_cache WHERE cached_at < ?", (cutoff,))
 
 
 class DiscoveredRepository(BaseModel):
@@ -332,7 +345,7 @@ def normalize_repository(provider: PlatformProvider, raw: dict) -> DiscoveredRep
 
 async def fetch_discovery(
     client: httpx.AsyncClient, provider: DiscoveryProvider, query: str, page: int, size: int,
-    workspace: str | None = None,
+    workspace: str | None = None, language: str | None = None,
 ) -> tuple[list[DiscoveredRepository], bool]:
     headers = {
         "Accept": "application/json",
@@ -342,6 +355,9 @@ async def fetch_discovery(
         url = "https://gitlab.com/api/v4/projects"
         params = {"search": query, "visibility": "public", "order_by": "star_count",
                   "sort": "desc", "page": page, "per_page": size}
+        if language:
+            # GitLab results carry no language: only the server can filter on it.
+            params["with_programming_language"] = language
     elif provider in ("codeberg", "gitea"):
         host = "codeberg.org" if provider == "codeberg" else "gitea.com"
         url = f"https://{host}/api/v1/repos/search"
@@ -385,6 +401,9 @@ async def fetch_discovery(
         raise DiscoveryError(f"Unexpected response from {provider}.")
     items = [item for raw in rows if isinstance(raw, dict)
              if (item := normalize_repository(provider, raw)) is not None]
+    if provider == "gitlab" and language:
+        for item in items:
+            item.language = language
     return items, has_next
 
 
@@ -420,7 +439,12 @@ async def discover(
             return cached
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-            items, has_next = await fetch_discovery(client, provider, query, page, size, workspace)
+            server_filters = (
+                {"language": clean_language} if provider == "gitlab" and clean_language else {}
+            )
+            items, has_next = await fetch_discovery(
+                client, provider, query, page, size, workspace, **server_filters
+            )
             if clean_language:
                 items = [
                     item for item in items
@@ -435,9 +459,7 @@ async def discover(
         raise
     now = datetime.now(timezone.utc).isoformat()
     result = DiscoveryResponse(items=items, has_next=has_next, cached_at=now)
-    with get_db() as conn:
-        conn.execute("INSERT OR REPLACE INTO discovery_cache (cache_key, payload, cached_at) VALUES (?, ?, ?)",
-                     (key, result.model_dump_json(), now))
+    _store_cache(key, result.model_dump_json(), now)
     return result
 
 
@@ -454,7 +476,10 @@ async def fetch_repository(
     }
     encoded_path = "/".join(quote(seg, safe="") for seg in full_name.split("/"))
     if provider == "github":
-        url = f"https://api.github.com/repos/{encoded_path}"
+        base = validate_service_url(settings.github_api_base, require_https_unless_local=True)
+        if not base:
+            raise DiscoveryError("Invalid GITHUB_API_BASE URL configuration.")
+        url = f"{base}/repos/{encoded_path}"
         headers["Accept"] = "application/vnd.github+json"
         headers["X-GitHub-Api-Version"] = "2022-11-28"
         if settings.github_token:
@@ -470,6 +495,13 @@ async def fetch_repository(
 
     try:
         response = await client.get(url, headers=headers)
+        for _ in range(3):  # renamed or transferred repositories answer with a redirect
+            target = same_origin_redirect(
+                str(response.url), response.status_code, response.headers.get("location")
+            )
+            if not target:
+                break
+            response = await client.get(target, headers=headers)
         if response.status_code == 404:
             raise DiscoveryNotFound(f"Repository {full_name} was not found on {label}.")
         if response.status_code == 429:
@@ -517,11 +549,7 @@ async def resolve_repository(
         raise
     now = datetime.now(timezone.utc).isoformat()
     result = ResolvedRepository(reference=reference, repository=item, cached_at=now)
-    with get_db() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO discovery_cache (cache_key, payload, cached_at) VALUES (?, ?, ?)",
-            (key, result.model_dump_json(), now),
-        )
+    _store_cache(key, result.model_dump_json(), now)
     return result
 
 
@@ -588,11 +616,7 @@ def write_github_search_cache(
         "total": max(0, int(total or 0)),
         "rate_limit_remaining": rate_limit_remaining,
     }
-    with get_db() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO discovery_cache (cache_key, payload, cached_at) VALUES (?, ?, ?)",
-            (cache_key, json.dumps(payload, ensure_ascii=False), now),
-        )
+    _store_cache(cache_key, json.dumps(payload, ensure_ascii=False), now)
     return now
 
 
@@ -683,6 +707,13 @@ async def search_all(
             if reference.explicit:
                 raise
 
+    # Only GitHub understands `language:`/`stars:` qualifiers. Other platforms get the plain
+    # words plus the equivalent filters, instead of searching for the qualifier text itself.
+    parsed = parse_search_query(clean_query)
+    plain_query = parsed.text if len(parsed.text) >= 2 else clean_query
+    external_language = clean_language or parsed.language
+    external_min_stars = max(effective_min_stars, parsed.min_stars or 0)
+
     external_providers: list[DiscoveryProvider] = ["gitlab", "codeberg", "gitea"]
     has_workspace = bool(workspace and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", workspace))
     if has_workspace:
@@ -698,12 +729,12 @@ async def search_all(
                 ext_provider,
                 discover(
                     ext_provider,
-                    clean_query,
+                    plain_query,
                     page,
                     per_provider,
                     workspace if ext_provider == "bitbucket" else None,
-                    language=clean_language,
-                    min_stars=effective_min_stars,
+                    language=external_language,
+                    min_stars=external_min_stars,
                 ),
             )
         )
@@ -817,7 +848,7 @@ async def search_all(
     unique.sort(
         key=lambda item: (
             -relevance_score(
-                clean_query, item.full_name, item.description, None, item.language, item.stars
+                plain_query, item.full_name, item.description, None, item.language, item.stars
             ),
             -(item.stars or 0),
             item.full_name.casefold(),
@@ -834,7 +865,9 @@ async def search_all(
     now = datetime.now(timezone.utc).isoformat()
     return UnifiedSearchResponse(
         items=unique,
-        total=max(len(unique), github_total + external_count) if unique else 0,
+        # Count only what this merged page actually contains; provider totals are page-local
+        # and summing them with GitHub's total would inflate the result count.
+        total=len(unique),
         page=page,
         page_size=page_size,
         has_next=has_next,

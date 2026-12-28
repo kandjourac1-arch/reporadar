@@ -4,18 +4,17 @@ from app.config import settings
 from app.schemas import (
     BillingEventEntry,
     BillingOverview,
-    PlanSimulateRequest,
-    SubscriptionState,
+    CheckoutRequest,
     UserProfile,
 )
 from app.services.auth import get_current_user, require_admin
 from app.services.billing import (
+    create_checkout,
+    create_portal_session,
     get_billing_overview,
-    is_simulation_allowed,
     list_billing_events,
     process_lemon_squeezy_webhook,
     process_stripe_webhook,
-    update_subscription,
 )
 
 router = APIRouter(prefix="/api/billing", tags=["Billing & Plans"])
@@ -43,7 +42,7 @@ async def _read_bounded_body(request: Request) -> bytes:
 @router.get("/plans", response_model=BillingOverview)
 def get_plans(user: UserProfile = Depends(get_current_user)) -> BillingOverview:
     is_admin = (not settings.auth_required) or user.role in ("owner", "admin")
-    return get_billing_overview(workspace_id=user.workspace_id, include_events=is_admin)
+    return get_billing_overview(include_events=is_admin)
 
 
 @router.get("/events", response_model=list[BillingEventEntry])
@@ -51,27 +50,20 @@ def get_events(_: UserProfile = Depends(require_admin)) -> list[BillingEventEntr
     return list_billing_events(limit=30)
 
 
-@router.post("/plan/simulate", response_model=SubscriptionState)
-def simulate_plan(
-    req: PlanSimulateRequest,
-    user: UserProfile = Depends(require_admin),
-) -> SubscriptionState:
-    if not is_simulation_allowed():
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Plan simulation is disabled while ENFORCE_PLANS=true with a live billing provider "
-                f"({settings.billing_provider}). Use checkout/webhooks to change plans."
-            ),
-        )
-    return update_subscription(
-        workspace_id=user.workspace_id,
-        plan=req.plan,
-        status="active",
-        provider="local_preview",
-        customer_email=req.customer_email,
-        cancel_at_period_end=False,
-    )
+@router.post("/checkout")
+def checkout(
+    req: CheckoutRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> dict:
+    email = user.email if "@" in user.email and not user.email.endswith(".local") else None
+    return create_checkout(req.plan, email)
+
+
+@router.post("/portal")
+def billing_portal(
+    _: UserProfile = Depends(get_current_user),
+) -> dict:
+    return {"portal_url": create_portal_session()}
 
 
 @router.post("/webhooks/stripe")

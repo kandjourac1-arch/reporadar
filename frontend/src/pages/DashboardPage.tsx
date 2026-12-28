@@ -267,7 +267,7 @@ export function DashboardPage({ onInspectRepo, onSyncComplete, onViewTrending }:
                   <p className="mt-1 text-[12px] text-ink-muted">
                     {stats && stats.star_timeline.length > 1
                       ? "Total stars across your tracked snapshots"
-                      : "Most-followed projects in your workspace"}
+                      : "Most-followed projects in your local index"}
                   </p>
                 </div>
                 <span className="chip px-2.5 py-1 text-[10.5px]">

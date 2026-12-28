@@ -46,7 +46,7 @@ function ScorePill({ score }: { score: CollectionView["items"][number]["repo"]["
       className={`${tone} px-2 py-0.5 font-mono text-[11px] tabular-nums`}
       title={
         score.is_provisional
-          ? "Provisional score — fewer than 2 snapshots."
+          ? "Provisional score — less than 24 h of history."
           : `Based on ${score.snapshot_count} snapshots.`
       }
     >
@@ -320,9 +320,9 @@ export function CollectionsPage({ onInspectRepo }: Props) {
           e.preventDefault();
           void handleCreate();
         }}
-        className="panel flex flex-col gap-3 p-4 sm:p-5 lg:flex-row lg:items-center"
+        className="panel flex flex-col gap-3 p-4 sm:p-5 xl:flex-row xl:items-center"
       >
-        <div className="flex shrink-0 items-center gap-3 lg:mr-1">
+        <div className="flex shrink-0 items-center gap-3 xl:mr-1">
           <span className="grid h-10 w-10 place-items-center rounded-[13px] border border-violet/25 bg-violet/[0.13] text-violet">
             <FolderPlus className="h-[18px] w-[18px]" strokeWidth={1.8} />
           </span>
@@ -336,14 +336,14 @@ export function CollectionsPage({ onInspectRepo }: Props) {
           onChange={(e) => setName(e.target.value)}
           placeholder="Collection name"
           aria-label="Collection name"
-          className="input-field w-full lg:max-w-[230px]"
+          className="input-field w-full xl:max-w-[230px]"
         />
         <input
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Description (optional)"
           aria-label="Collection description"
-          className="input-field w-full flex-1"
+          className="input-field w-full xl:min-w-0 xl:flex-1"
         />
         <button type="submit" className="btn-primary shrink-0">
           <Plus className="h-4 w-4" strokeWidth={1.9} /> Create collection

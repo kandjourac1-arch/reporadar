@@ -68,8 +68,8 @@ function BillingSkeleton() {
           </div>
         ))}
       </div>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {Array.from({ length: 3 }).map((_, i) => (
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {Array.from({ length: 2 }).map((_, i) => (
           <div key={i} className="panel space-y-4 p-6">
             <Skeleton className="h-4 w-20" />
             <Skeleton className="h-10 w-28" />
@@ -86,7 +86,7 @@ function BillingSkeleton() {
 export function BillingPage() {
   const [overview, setOverview] = useState<BillingOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [switching, setSwitching] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -105,51 +105,90 @@ export function BillingPage() {
 
   useEffect(() => {
     void load();
+    // Return from the hosted checkout (?tab=billing&checkout=…). The license itself only
+    // changes when the provider's signed webhook arrives, so never announce it as active here.
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get("checkout");
+    if (!outcome) return;
+    setNotice(
+      outcome === "success"
+        ? "Payment submitted. Pro activates as soon as the provider confirms it — reload this page in a moment."
+        : "Checkout was closed. Your plan has not changed."
+    );
+    params.delete("checkout");
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
   }, []);
 
-  const handleSimulate = async (planKey: "free" | "pro" | "team") => {
-    setSwitching(planKey);
+  const handleCheckout = async (planKey: "pro") => {
+    setBusy(planKey);
     setError(null);
     setNotice(null);
     try {
-      await api.simulatePlan(planKey);
-      await load();
-      setNotice(`Workspace preview switched to ${planKey.toUpperCase()} plan.`);
+      const res = await api.createCheckout(planKey);
+      if (!isSafeHttpUrl(res.checkout_url)) {
+        throw new Error("Checkout URL is not a safe HTTP(S) address.");
+      }
+      window.location.assign(res.checkout_url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update preview plan.");
-    } finally {
-      setSwitching(null);
+      setError(err instanceof Error ? err.message : "Failed to start checkout.");
+      setBusy(null);
     }
   };
+
+  const handlePortal = async () => {
+    setBusy("portal");
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.openBillingPortal();
+      if (!isSafeHttpUrl(res.portal_url)) {
+        throw new Error("Billing portal URL is not a safe HTTP(S) address.");
+      }
+      window.location.assign(res.portal_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to open the billing portal.");
+      setBusy(null);
+    }
+  };
+
+  const effectivePlan = overview?.subscription.effective_plan ?? "free";
+  const canPortal =
+    Boolean(overview?.billing_portal_url) || overview?.billing_provider === "stripe";
 
   return (
     <div className="space-y-6">
       <PageHeader
         index="08"
         section="System"
-        title="Plans & Billing"
-        description="Open-core feature flags, plan limits, and verified Stripe / Lemon Squeezy webhook handlers."
+        title="Plans & License"
+        description="Optional Pro license for this local instance, verified through Stripe or Lemon Squeezy webhooks."
         actions={
           overview ? (
             <>
               <span
                 className={`chip px-3 py-1.5 text-[11px] font-semibold ${
-                  overview.enforce_plans ? "chip-warn" : "chip-success"
+                  overview.enforce_plans && effectivePlan !== "pro"
+                    ? "chip-warn"
+                    : "chip-success"
                 }`}
               >
                 <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.9} />
-                {overview.enforce_plans ? "SaaS enforcement active" : "Local-first · Unlocked"}
+                {!overview.enforce_plans
+                  ? "Local · all features unlocked"
+                  : effectivePlan === "pro"
+                  ? "Pro license active"
+                  : "Free plan"}
               </span>
-              {overview.billing_portal_url && isSafeHttpUrl(overview.billing_portal_url) && (
-                <a
-                  href={overview.billing_portal_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+              {canPortal && (
+                <button
+                  type="button"
+                  onClick={() => void handlePortal()}
+                  disabled={busy !== null}
                   className="btn-secondary"
                 >
                   Manage billing
                   <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
-                </a>
+                </button>
               )}
             </>
           ) : undefined
@@ -177,7 +216,7 @@ export function BillingPage() {
                     <CreditCard className="h-[19px] w-[19px]" strokeWidth={1.8} />
                   </span>
                   <div>
-                    <p className="eyebrow text-[10px]">Active subscription</p>
+                    <p className="eyebrow text-[10px]">Local license</p>
                     <h2 className="mt-1 font-display text-[26px] font-semibold capitalize leading-none tracking-[-0.04em] text-ink">
                       {overview.subscription.plan}
                     </h2>
@@ -190,9 +229,15 @@ export function BillingPage() {
 
               <dl className="space-y-0 divide-y divide-rule/55 border-t border-rule/60 text-[12.5px]">
                 <div className="flex items-center justify-between gap-4 py-3">
+                  <dt className="text-ink-muted">Effective plan</dt>
+                  <dd className="font-medium capitalize text-ink">{effectivePlan}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 py-3">
                   <dt className="text-ink-muted">Billing provider</dt>
                   <dd className="font-medium capitalize text-ink">
-                    {overview.subscription.billing_provider}
+                    {overview.subscription.billing_provider === "none"
+                      ? "None"
+                      : overview.subscription.billing_provider.replace("_", " ")}
                   </dd>
                 </div>
                 {overview.subscription.customer_email && (
@@ -205,7 +250,9 @@ export function BillingPage() {
                 )}
                 {overview.subscription.current_period_end && (
                   <div className="flex items-center justify-between gap-4 py-3">
-                    <dt className="text-ink-muted">Renews</dt>
+                    <dt className="text-ink-muted">
+                      {overview.subscription.cancel_at_period_end ? "Ends" : "Renews"}
+                    </dt>
                     <dd className="font-medium tabular-nums text-ink">
                       {new Date(overview.subscription.current_period_end).toLocaleDateString()}
                     </dd>
@@ -214,8 +261,8 @@ export function BillingPage() {
               </dl>
 
               <p className="mt-auto rounded-2xl border border-rule/55 bg-canvas/25 px-4 py-3 text-[11.5px] leading-relaxed text-ink-muted">
-                Plans below show live feature limits. Preview a plan to see how flags, quotas, and
-                export formats respond.
+                License state is stored locally in SQLite and only changes after a verified
+                webhook from the configured payment provider.
               </p>
             </section>
 
@@ -267,12 +314,12 @@ export function BillingPage() {
           {/* Plans */}
           <section
             aria-label="Available plans"
-            className="stagger grid grid-cols-1 items-stretch gap-4 md:grid-cols-3"
+            className="stagger grid grid-cols-1 items-stretch gap-4 md:grid-cols-2"
           >
             {overview.plans.map((plan) => {
-              const isCurrent = overview.subscription.plan === plan.key;
+              const isCurrent = effectivePlan === plan.key;
               const isRecommended = Boolean(plan.recommended);
-              const safeCheckout = isSafeHttpUrl(plan.checkout_url);
+              const isPro = plan.key === "pro";
               return (
                 <article
                   key={plan.key}
@@ -298,7 +345,7 @@ export function BillingPage() {
                       ) : isRecommended ? (
                         <span className="chip chip-accent px-2.5 py-0.5 text-[10.5px]">
                           <Sparkles className="h-3 w-3" strokeWidth={1.9} />
-                          Recommended
+                          Pro
                         </span>
                       ) : null}
                     </div>
@@ -325,30 +372,38 @@ export function BillingPage() {
                   </div>
 
                   <div className="relative space-y-2 pt-2">
-                    {safeCheckout && plan.checkout_url ? (
-                      <a
-                        href={plan.checkout_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`${isRecommended ? "btn-primary" : "btn-secondary"} w-full`}
-                      >
-                        Checkout {plan.name}
-                        <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
-                      </a>
-                    ) : null}
-                    {overview.simulation_allowed && (
-                      <button
-                        type="button"
-                        disabled={isCurrent || switching !== null}
-                        onClick={() => void handleSimulate(plan.key as "free" | "pro" | "team")}
-                        className="btn-secondary w-full"
-                      >
-                        {isCurrent
-                          ? "Active plan"
-                          : switching === plan.key
-                          ? "Switching…"
-                          : `Preview ${plan.name}`}
-                      </button>
+                    {isPro ? (
+                      isCurrent ? (
+                        <span className="btn-secondary w-full cursor-default opacity-70">
+                          Active license
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy !== null || !overview.checkout_configured}
+                          onClick={() => void handleCheckout("pro")}
+                          className="btn-primary w-full disabled:cursor-not-allowed disabled:opacity-60"
+                          title={
+                            overview.checkout_configured
+                              ? undefined
+                              : "Configure Stripe, Lemon Squeezy or CHECKOUT_URL_PRO in backend/.env"
+                          }
+                        >
+                          {busy === "pro" ? "Redirecting…" : "Activate Pro"}
+                          <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        </button>
+                      )
+                    ) : (
+                      <p className="rounded-xl border border-rule/60 bg-canvas/20 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-ink-muted">
+                        Free plan is always available on this device. No account or card is needed
+                        unless you activate Pro.
+                      </p>
+                    )}
+                    {isPro && !overview.checkout_configured && !isCurrent && (
+                      <p className="text-[11px] leading-relaxed text-ink-muted">
+                        Checkout is not configured yet. Add provider credentials in{" "}
+                        <code className="font-mono">backend/.env</code>.
+                      </p>
                     )}
                   </div>
                 </article>
@@ -367,7 +422,7 @@ export function BillingPage() {
                   <h2 className="font-display text-[17px] font-semibold tracking-[-0.025em] text-ink">
                     Effective feature flags
                   </h2>
-                  <p className="text-[11.5px] text-ink-muted">Evaluated against your current plan</p>
+                  <p className="text-[11.5px] text-ink-muted">Evaluated against your local license</p>
                 </div>
               </div>
               <div className="divide-y divide-rule/55 border-t border-rule/60">
@@ -441,8 +496,8 @@ export function BillingPage() {
 
               <p className="mt-auto rounded-2xl border border-rule/55 bg-canvas/20 p-3.5 text-[11.5px] leading-relaxed text-ink-muted">
                 Configure secrets in <code className="font-mono text-ink">backend/.env</code> and
-                set <code className="font-mono text-ink">ENFORCE_PLANS=true</code> when deploying as
-                SaaS. Webhook secrets are never exposed to the browser.
+                set <code className="font-mono text-ink">ENFORCE_PLANS=true</code> to apply Free/Pro
+                limits. Webhook secrets are never exposed to the browser.
               </p>
             </section>
           </div>
@@ -456,7 +511,7 @@ export function BillingPage() {
                     Recent webhook events
                   </h2>
                   <p className="mt-0.5 text-[11.5px] text-ink-muted">
-                    Latest billing events received by this workspace
+                    Latest billing events received by this instance
                   </p>
                 </div>
                 <span className="chip px-2.5 py-1 text-[10.5px] tabular-nums">
@@ -476,7 +531,9 @@ export function BillingPage() {
                   <tbody>
                     {overview.recent_events.map((ev) => (
                       <tr key={ev.id}>
-                        <td className="pl-4 capitalize text-ink-secondary">{ev.provider}</td>
+                        <td className="pl-4 capitalize text-ink-secondary">
+                          {ev.provider.replace("_", " ")}
+                        </td>
                         <td className="font-mono text-[11.5px] text-ink">{ev.event_type}</td>
                         <td>
                           <span className="chip chip-accent px-2 py-0.5 text-[10.5px]">

@@ -3,6 +3,11 @@ from datetime import datetime, timezone
 from app.schemas import ViralScoreBreakdown, ViralScoreResult
 
 
+# Growth measured over a shorter window is mostly noise: two syncs a few minutes apart would
+# read as "no growth" and sink a project that is actually taking off.
+MIN_GROWTH_WINDOW_DAYS = 1.0
+
+
 def _parse_iso(dt_str: str | None) -> datetime | None:
     if not dt_str:
         return None
@@ -23,15 +28,25 @@ def compute_viral_score(
     created_at: str | None,
     pushed_at: str | None,
     snapshots: list[dict],
+    *,
+    snapshot_count: int | None = None,
 ) -> ViralScoreResult:
     """
     Compute a transparent 0-100 Viral Score.
     Weights:
-      - Star growth: 35%
-      - Fork progression: 20%
+      - Star growth: 35% (stars per day)
+      - Fork progression: 20% (forks per day)
       - Dev activity: 20%
       - Community signals: 15%
       - Consistency: 10%
+
+    `snapshots` may contain only the oldest and newest snapshots when
+    `snapshot_count` supplies the total number of recorded snapshots. This keeps
+    database reads bounded while preserving the exact scoring semantics.
+
+    Daily rates are measured between the oldest and newest snapshots once they are at least
+    MIN_GROWTH_WINDOW_DAYS apart. Until then the score is provisional and uses the average
+    since the repository was created. Both use the same scale, so scores stay comparable.
 
     Note: Measures observable popularity/activity signals, not code quality.
     """
@@ -47,11 +62,23 @@ def compute_viral_score(
         key=lambda s: _parse_iso(s.get("recorded_at")) or datetime.min.replace(tzinfo=timezone.utc),
         reverse=True,
     )
-    snapshot_count = len(ordered)
-    is_provisional = snapshot_count < 2
+    effective_count = len(ordered) if snapshot_count is None else max(0, int(snapshot_count))
+    if not ordered:
+        effective_count = 0
+    snapshot_count = effective_count
+    window_days = 0.0
+    if snapshot_count >= 2 and len(ordered) >= 2:
+        newest_at = _parse_iso(ordered[0].get("recorded_at"))
+        oldest_at = _parse_iso(ordered[-1].get("recorded_at"))
+        if newest_at and oldest_at:
+            window_days = (newest_at - oldest_at).total_seconds() / 86400.0
+    has_growth_samples = window_days >= MIN_GROWTH_WINDOW_DAYS
+    is_provisional = not has_growth_samples
+    created_dt = _parse_iso(created_at)
+    age_days = max(1.0, (now - created_dt).total_seconds() / 86400.0) if created_dt else 30.0
 
     # 1. Star growth (35 pts)
-    if snapshot_count >= 2:
+    if has_growth_samples:
         newest = ordered[0]
         oldest = ordered[-1]
         newest_stars = max(0, int(newest.get("stars", 0)))
@@ -59,36 +86,36 @@ def compute_viral_score(
         star_delta = max(0, newest_stars - oldest_stars)
         base_stars = max(1, oldest_stars)
         rel_growth = star_delta / base_stars
-        star_score = min(35.0, (math.log1p(star_delta) * 3.5) + (rel_growth * 25.0))
+        stars_per_day = star_delta / window_days
         star_exp = (
-            f"+{star_delta:,} stars across {snapshot_count} snapshots "
-            f"({rel_growth * 100:.1f}% measured growth)."
+            f"+{star_delta:,} stars over {window_days:.1f} days, ~{stars_per_day:.1f}/day "
+            f"({rel_growth * 100:.1f}% measured growth, {snapshot_count} snapshots)."
         )
     else:
-        created_dt = _parse_iso(created_at)
-        age_days = max(1.0, (now - created_dt).total_seconds() / 86400.0) if created_dt else 30.0
         stars_per_day = stars / age_days
-        star_score = min(35.0, math.log1p(stars_per_day) * 7.5)
         star_exp = (
             f"Provisional: ~{stars_per_day:.1f} stars/day since creation "
-            "(need >=2 snapshots for real delta)."
+            "(needs snapshots at least 24 h apart to measure real growth)."
         )
+    star_score = min(35.0, math.log1p(stars_per_day) * 7.5)
 
     # 2. Fork progression (20 pts)
-    if snapshot_count >= 2:
+    if has_growth_samples:
         newest = ordered[0]
         oldest = ordered[-1]
         fork_delta = max(
             0, int(newest.get("forks", 0)) - int(oldest.get("forks", 0))
         )
-        fork_score = min(20.0, math.log1p(fork_delta) * 4.5)
-        fork_exp = f"+{fork_delta:,} forks across {snapshot_count} snapshots."
-    else:
-        fork_ratio = forks / max(1, stars)
-        fork_score = min(20.0, (math.log1p(forks) * 1.8) + (fork_ratio * 20.0))
+        forks_per_day = fork_delta / window_days
         fork_exp = (
-            f"Provisional: {forks:,} total forks ({fork_ratio * 100:.1f}% fork-to-star ratio)."
+            f"+{fork_delta:,} forks over {window_days:.1f} days, ~{forks_per_day:.1f}/day."
         )
+    else:
+        forks_per_day = forks / age_days
+        fork_exp = (
+            f"Provisional: ~{forks_per_day:.1f} forks/day since creation ({forks:,} total forks)."
+        )
+    fork_score = min(20.0, math.log1p(forks_per_day) * 5.0)
 
     # 3. Dev activity (20 pts)
     pushed_dt = _parse_iso(pushed_at)
@@ -115,18 +142,18 @@ def compute_viral_score(
     community_exp = f"{open_issues:,} open issues and {watchers:,} watchers."
 
     # 5. Consistency (10 pts)
-    if snapshot_count >= 5:
+    if is_provisional:
+        consistency_score = 3.0
+        consistency_exp = "Provisional: less than 24 h of tracking history."
+    elif snapshot_count >= 5:
         consistency_score = 10.0
         consistency_exp = f"Tracked consistently across {snapshot_count} snapshots."
     elif snapshot_count >= 3:
         consistency_score = 8.5
         consistency_exp = f"Tracked across {snapshot_count} snapshots."
-    elif snapshot_count == 2:
+    else:
         consistency_score = 6.5
         consistency_exp = "2 snapshots recorded; tracking consistency building."
-    else:
-        consistency_score = 3.0
-        consistency_exp = "Provisional: fewer than 2 snapshots recorded."
 
     b_star = round(star_score, 1)
     b_fork = round(fork_score, 1)

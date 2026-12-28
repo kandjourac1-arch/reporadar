@@ -1,8 +1,14 @@
-fastapi>=0.115.0,<1.0.0
-uvicorn[standard]>=0.32.0,<1.0.0
-pydantic>=2.9.0,<3.0.0
-pydantic-settings>=2.6.0,<3.0.0
-httpx>=0.27.0,<1.0.0
-python-dotenv>=1.0.1,<2.0.0
-pytest>=8.3.0,<10.0.0
-pytest-asyncio>=0.24.0,<2.0.0
+# Pinned to the versions verified by the test suite / local virtualenv.
+# Update deliberately: bump a pin, re-run `pytest`, then commit both together.
+fastapi==0.168.5
+starlette==1.11.2
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+httpx==0.29.0
+python-dotenv==1.2.4
+anyio==4.16.0
+
+# Test tooling (kept here because CI/local scripts install a single requirements file).
+pytest==9.2.0
+pytest-asyncio==1.5.0

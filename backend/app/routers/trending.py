@@ -13,10 +13,10 @@ from app.services.repo_store import (
     get_snapshots_for_repo,
     log_sync,
     query_repositories,
-    upsert_repository,
+    upsert_many_repositories,
     utc_now_iso,
 )
-from app.services.security import get_client_ip, sync_force_limiter
+from app.services.security import external_api_limiter, get_client_ip, sync_force_limiter
 from app.services.trend_detector import get_trend_categories
 
 router = APIRouter(prefix="/api/trending", tags=["Trending"])
@@ -71,10 +71,15 @@ async def sync_trending(
     request: Request,
     user: UserProfile = Depends(get_current_user),
 ) -> SyncResponse:
-    require_limit("max_sync_per_page", 0, attempted_add=req.per_page, workspace_id=user.workspace_id)
+    require_limit("max_sync_per_page", 0, attempted_add=req.per_page)
+    ip = get_client_ip(request)
+    external_api_limiter.check(
+        f"sync:{ip}",
+        "Too many sync requests. Please wait before retrying.",
+    )
     if req.force:
         sync_force_limiter.check(
-            f"sync:{user.workspace_id}:{get_client_ip(request)}",
+            f"sync-force:{ip}",
             "Too many forced GitHub sync requests. Please wait before retrying.",
         )
     lang_clean = req.language.strip() if req.language and req.language.strip() else None
@@ -92,9 +97,8 @@ async def sync_trending(
                 last_synced_at=cached["synced_at"],
                 from_cache=True,
                 message=(
-                    f"Served {cached['repos_count']} repositories from local cache "
-                    f"(synced recently within {settings.cache_ttl_seconds // 60} min TTL). "
-                    "Use force=true to query GitHub again."
+                    f"Already up to date: these {cached['repos_count']} repositories were synced "
+                    f"less than {max(1, settings.cache_ttl_seconds // 60)} min ago."
                 ),
             )
 
@@ -112,8 +116,7 @@ async def sync_trending(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     now = utc_now_iso()
-    for raw in items:
-        upsert_repository(raw, synced_at=now)
+    upsert_many_repositories([raw for raw in items if isinstance(raw, dict)], synced_at=now)
 
     log_sync(query_desc, len(items), "ok")
     remaining = meta.get("rate_limit_remaining")

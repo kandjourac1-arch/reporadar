@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Brain,
@@ -18,9 +18,12 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { api } from "./api/client";
+import { api, onUnauthorized } from "./api/client";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { StatusDot } from "./components/ui";
+import { AccountPage } from "./pages/AccountPage";
+import type { AuthStatus } from "./types";
+import { buildRouteSearch, parseRouteSearch, type NavKey } from "./utils/navigation";
 import { applyTheme, getInitialTheme, type ThemeMode } from "./utils/theme";
 
 const DashboardPage = lazy(() =>
@@ -47,30 +50,16 @@ const DigestPage = lazy(() =>
 const BillingPage = lazy(() =>
   import("./pages/BillingPage").then((m) => ({ default: m.BillingPage }))
 );
-const AccountPage = lazy(() =>
-  import("./pages/AccountPage").then((m) => ({ default: m.AccountPage }))
-);
 const SettingsPage = lazy(() =>
   import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
 );
-
-type NavKey =
-  | "dashboard"
-  | "trending"
-  | "intelligence"
-  | "trends"
-  | "ideas"
-  | "collections"
-  | "digest"
-  | "billing"
-  | "account"
-  | "settings";
 
 interface NavItem {
   key: NavKey;
   index: string;
   label: string;
   icon: LucideIcon;
+  badge?: string;
 }
 
 const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
@@ -92,14 +81,33 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
-    title: "Workspace",
+    title: "System",
     items: [
-      { key: "billing", index: "08", label: "Plans & Billing", icon: CreditCard },
-      { key: "account", index: "09", label: "Account", icon: UserRound },
+      { key: "billing", index: "08", label: "Plans & License", icon: CreditCard, badge: "Optional" },
+      { key: "account", index: "09", label: "Account", icon: UserRound, badge: "Local" },
       { key: "settings", index: "10", label: "Settings", icon: Settings2 },
     ],
   },
 ];
+
+const HEALTH_POLL_MS = 30_000;
+
+type ServerState = "checking" | "online" | "offline";
+
+const SERVER_LABELS: Record<ServerState, string> = {
+  checking: "Checking server…",
+  online: "Local server reachable",
+  offline: "Local server unreachable",
+};
+
+function PageSpinner({ label }: { label: string }) {
+  return (
+    <div className="flex min-h-[55vh] items-center justify-center" role="status">
+      <span className="h-6 w-6 animate-spin rounded-full border-2 border-rule-strong/40 border-t-accent" />
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}
 
 function RadarMark({ className = "h-5 w-5" }: { className?: string }) {
   return (
@@ -138,34 +146,105 @@ function Brand({ onClick, compact = false }: { onClick?: () => void; compact?: b
 }
 
 export function App() {
-  const [active, setActive] = useState<NavKey>("dashboard");
-  const [selectedRepo, setSelectedRepo] = useState<string>("");
+  const initialRoute =
+    typeof window !== "undefined"
+      ? parseRouteSearch(window.location.search)
+      : { active: "dashboard" as NavKey, repo: "" };
+  const [active, setActive] = useState<NavKey>(initialRoute.active);
+  const [selectedRepo, setSelectedRepo] = useState<string>(initialRoute.repo);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [online, setOnline] = useState<boolean>(
-    typeof navigator !== "undefined" ? navigator.onLine : true
-  );
+  const [server, setServer] = useState<ServerState>("checking");
+  const [version, setVersion] = useState("");
+  // undefined: not known yet; null: the server could not be asked (pages show the error).
+  const [auth, setAuth] = useState<AuthStatus | null | undefined>(undefined);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const wasSignedIn = useRef(false);
+
+  const refreshAuth = useCallback(async () => {
+    try {
+      const status = await api.getAuthStatus();
+      if (status.authenticated) {
+        wasSignedIn.current = true;
+        setSessionExpired(false);
+      }
+      setAuth(status);
+    } catch {
+      setAuth((current) => current ?? null);
+    }
+  }, []);
 
   useEffect(() => {
+    void refreshAuth();
+    onUnauthorized(() => {
+      setSessionExpired(wasSignedIn.current);
+      void refreshAuth();
+    });
+    return () => onUnauthorized(null);
+  }, [refreshAuth]);
+
+  const handleSignedOut = () => {
+    wasSignedIn.current = false;
+    setSessionExpired(false);
+    void refreshAuth();
+  };
+
+  const needsSignIn = Boolean(auth?.auth_required && !auth.authenticated);
+  const ready = auth !== undefined && !needsSignIn;
+
+  useEffect(() => {
+    if (!ready) return;
     api
       .getSettingsStatus()
       .then((s) => setLastSyncedAt(s.last_synced_at))
       .catch(() => undefined);
+  }, [ready]);
 
-    const onOnline = () => setOnline(true);
-    const onOffline = () => setOnline(false);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
+  // navigator.onLine only describes the network adapter: ask the server itself.
+  useEffect(() => {
+    let disposed = false;
+    const check = () => {
+      if (document.visibilityState === "hidden") return;
+      api
+        .getHealth()
+        .then((health) => {
+          if (disposed) return;
+          setServer("online");
+          setVersion(health.version);
+        })
+        .catch(() => {
+          if (!disposed) setServer("offline");
+        });
+    };
+    check();
+    const timer = window.setInterval(check, HEALTH_POLL_MS);
+    document.addEventListener("visibilitychange", check);
     return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
     };
   }, []);
+
+  // The server came back after a failed first check: learn whether a sign-in is needed.
+  useEffect(() => {
+    if (server === "online" && auth === null) void refreshAuth();
+  }, [server, auth, refreshAuth]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [active]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseRouteSearch(window.location.search);
+      setActive(next.active);
+      setSelectedRepo(next.repo);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -187,14 +266,26 @@ export function App() {
     applyTheme(next);
   };
 
+  const pushRoute = (key: NavKey, repo = "") => {
+    if (typeof window === "undefined") return;
+    const nextSearch = buildRouteSearch(key, repo);
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    if (window.location.search !== nextSearch) {
+      window.history.pushState(null, "", nextUrl);
+    }
+  };
+
   const handleNavigate = (key: NavKey) => {
+    const nextRepo = key === "intelligence" ? selectedRepo : "";
     setActive(key);
+    pushRoute(key, nextRepo);
     setMenuOpen(false);
   };
 
   const handleInspectRepo = (fullName: string) => {
     setSelectedRepo(fullName);
     setActive("intelligence");
+    pushRoute("intelligence", fullName);
   };
 
   const syncLabel = lastSyncedAt
@@ -215,7 +306,7 @@ export function App() {
         <div key={group.title}>
           <div className="eyebrow mb-2 px-3 text-[10px]">{group.title}</div>
           <div className="flex flex-col gap-1">
-            {group.items.map(({ key, label, icon: Icon }) => {
+            {group.items.map(({ key, label, icon: Icon, badge }) => {
               const isActive = active === key;
               return (
                 <button
@@ -234,6 +325,11 @@ export function App() {
                     strokeWidth={1.8}
                   />
                   <span className="flex-1 truncate">{label}</span>
+                  {badge && !isActive && (
+                    <span className="rounded-full border border-rule/70 bg-subtle/40 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-[0.04em] text-ink-muted">
+                      {badge}
+                    </span>
+                  )}
                   {isActive && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
                 </button>
               );
@@ -243,6 +339,30 @@ export function App() {
       ))}
     </nav>
   );
+
+  if (auth === undefined || needsSignIn) {
+    return (
+      <div className="relative min-h-screen bg-canvas text-ink">
+        <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-8 sm:px-6 sm:pt-12">
+          <div className="mb-8">
+            <Brand />
+          </div>
+          {auth === undefined ? (
+            <PageSpinner label="Connecting to the local server…" />
+          ) : (
+            <ErrorBoundary resetKey="sign-in">
+              {sessionExpired && (
+                <p className="notice-warn mb-5" role="status">
+                  Your session has expired. Sign in again to continue where you left off.
+                </p>
+              )}
+              <AccountPage onSignedIn={() => void refreshAuth()} />
+            </ErrorBoundary>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="relative min-h-screen bg-canvas text-ink">
@@ -262,7 +382,9 @@ export function App() {
             <StatusDot tone="success" pulse />
             Local-first
           </span>
-          <span className="text-[10.5px] font-medium text-ink-muted">v0.1.2</span>
+          {version && (
+            <span className="text-[10.5px] font-medium text-ink-muted">v{version}</span>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto px-3.5 pb-4">{renderNav("desktop")}</div>
@@ -271,13 +393,13 @@ export function App() {
           <div className="rounded-2xl border border-rule/70 bg-subtle/30 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-[11.5px] font-medium text-ink">
-                <StatusDot tone={online ? "success" : "warn"} />
-                {online ? "Workspace online" : "Offline mode"}
+                <StatusDot tone={server === "offline" ? "warn" : "success"} />
+                {SERVER_LABELS[server]}
               </span>
-              {online ? (
-                <Wifi className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.8} />
-              ) : (
+              {server === "offline" ? (
                 <WifiOff className="h-3.5 w-3.5 text-warn" strokeWidth={1.8} />
+              ) : (
+                <Wifi className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.8} />
               )}
             </div>
             <p
@@ -362,8 +484,11 @@ export function App() {
             <div className="flex-1 overflow-y-auto pr-1">{renderNav("mobile")}</div>
             <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl border border-rule/70 bg-subtle/30 px-3.5 py-3">
               <span className="inline-flex items-center gap-2 text-[11.5px] font-medium text-ink">
-                <StatusDot tone={online ? "success" : "warn"} pulse={online} />
-                {online ? "Workspace online" : "Offline mode"}
+                <StatusDot
+                  tone={server === "offline" ? "warn" : "success"}
+                  pulse={server === "online"}
+                />
+                {SERVER_LABELS[server]}
               </span>
               <span className="text-[10.5px] text-ink-muted">{syncLabel}</span>
             </div>
@@ -375,14 +500,7 @@ export function App() {
       <div className="relative z-10 md:pl-[272px]">
         <main className="mx-auto w-full max-w-[1380px] px-4 pb-16 pt-6 sm:px-6 md:px-8 md:pb-20 md:pt-9 lg:px-12 lg:pt-11">
           <ErrorBoundary resetKey={active}>
-            <Suspense
-              fallback={
-                <div className="flex min-h-[55vh] items-center justify-center" role="status">
-                  <span className="h-6 w-6 animate-spin rounded-full border-2 border-rule-strong/40 border-t-accent" />
-                  <span className="sr-only">Loading section…</span>
-                </div>
-              }
-            >
+            <Suspense fallback={<PageSpinner label="Loading section…" />}>
               <div key={active} className="page-enter">
                 {active === "dashboard" && (
                   <DashboardPage
@@ -403,7 +521,7 @@ export function App() {
                 {active === "collections" && <CollectionsPage onInspectRepo={handleInspectRepo} />}
                 {active === "digest" && <DigestPage onOpenBilling={() => handleNavigate("billing")} />}
                 {active === "billing" && <BillingPage />}
-                {active === "account" && <AccountPage />}
+                {active === "account" && <AccountPage onSignedOut={handleSignedOut} />}
                 {active === "settings" && <SettingsPage />}
               </div>
             </Suspense>

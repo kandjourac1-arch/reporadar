@@ -4,9 +4,11 @@ from urllib.parse import quote
 import httpx
 from app.config import settings
 from app.services.search_query import parse_search_query
-from app.services.security import validate_service_url
+from app.services.security import same_origin_redirect, validate_service_url
+from app.services.trend_detector import github_keywords_for_category
 
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_MAX_REDIRECTS = 3
 _SEARCH_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\"':]")
 
 
@@ -97,6 +99,12 @@ class GitHubClient:
                 rate_limit_remaining=meta.get("rate_limit_remaining"),
                 rate_limit_reset=meta.get("rate_limit_reset"),
             )
+        if resp.status_code == 401:
+            # Not a 401 of *our* API: relaying it would look like an expired REPORADAR session.
+            raise GitHubAPIError(
+                "GitHub rejected the configured GITHUB_TOKEN. Check or remove it in backend/.env.",
+                status_code=502,
+            )
         raise GitHubAPIError(
             f"GitHub API error ({resp.status_code}): {detail or 'Unknown error'}",
             status_code=resp.status_code,
@@ -116,7 +124,15 @@ class GitHubClient:
         active = self._external_client or self._owned_client
 
         async def _do(client: httpx.AsyncClient) -> httpx.Response:
-            return await client.get(url, headers=headers, params=params, timeout=timeout)
+            resp = await client.get(url, headers=headers, params=params, timeout=timeout)
+            for _ in range(_MAX_REDIRECTS):
+                target = same_origin_redirect(
+                    str(resp.url), resp.status_code, resp.headers.get("location")
+                )
+                if not target:
+                    break
+                resp = await client.get(target, headers=headers, timeout=timeout)
+            return resp
 
         try:
             if active is not None:
@@ -132,6 +148,8 @@ class GitHubClient:
         meta = self._extract_meta(resp)
         if resp.status_code >= 400:
             self._raise_for_error(resp, meta)
+        if resp.status_code >= 300:
+            raise GitHubAPIError("GitHub answered with an unexpected redirect.", status_code=502)
         return resp, meta
 
     async def _get_json(self, path: str, params: dict | None = None) -> tuple[dict | list, dict]:
@@ -159,8 +177,11 @@ class GitHubClient:
             if lang:
                 query_parts.append(f'language:"{lang}"' if " " in lang else f"language:{lang}")
         if category and category.strip():
+            keywords = github_keywords_for_category(category)
             cat = " ".join(_SEARCH_CONTROL_RE.sub(" ", category).split())[:80]
-            if cat:
+            if keywords:
+                query_parts.append(" OR ".join(keywords))
+            elif cat:
                 query_parts.append(cat)
 
         q = " ".join(query_parts)
@@ -245,7 +266,7 @@ class GitHubClient:
         o = validate_repo_segment(owner, "owner")
         n = validate_repo_segment(name, "repository name")
         data, _ = await self._get_json(f"/repos/{o}/{n}")
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or not data.get("id") or not data.get("full_name"):
             raise GitHubAPIError("Unexpected repository payload from GitHub.", status_code=502)
         return data
 

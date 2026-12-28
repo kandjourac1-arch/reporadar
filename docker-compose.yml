@@ -1,37 +1,98 @@
 services:
   backend:
     build: ./backend
-    # Create a real .env (copied from .env.example) and pass it here for production SaaS deployments.
-    # Never load .env.example directly as it intentionally omits real secrets.
+    # Local single-user deployment: backend is NOT published on the host; only nginx
+    # (frontend) exposes a port, bound to loopback so the instance stays local-only.
+    # Copy .env.example to .env beside this file to configure optional secrets/tokens.
     environment:
       - DATABASE_PATH=/data/reporadar.db
       - CORS_ORIGINS=["http://localhost:8080","http://127.0.0.1:8080"]
-      - AUTH_REQUIRED=${AUTH_REQUIRED:-false}
+      - AUTH_REQUIRED=${AUTH_REQUIRED:-true}
       - AUTH_SECRET=${AUTH_SECRET:-}
+      - AUTH_TOKEN_TTL_HOURS=${AUTH_TOKEN_TTL_HOURS:-}
+      - MAX_FAILED_LOGINS=${MAX_FAILED_LOGINS:-}
+      - LOGIN_LOCKOUT_MINUTES=${LOGIN_LOCKOUT_MINUTES:-}
+      - COOKIE_SECURE=${COOKIE_SECURE:-}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      - ENABLE_DOCS=${ENABLE_DOCS:-false}
+      - TRUSTED_PROXIES=["172.28.0.0/24","127.0.0.1","::1"]
       - ENFORCE_PLANS=${ENFORCE_PLANS:-false}
-      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
       - BILLING_PROVIDER=${BILLING_PROVIDER:-none}
+      - PUBLIC_APP_URL=${PUBLIC_APP_URL:-http://localhost:8080}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_API_BASE=${GITHUB_API_BASE:-}
+      - CACHE_TTL_SECONDS=${CACHE_TTL_SECONDS:-}
+      # Inside the container "localhost" is the container itself, hence the host alias.
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-}
+      - AUTO_SYNC_ENABLED=${AUTO_SYNC_ENABLED:-}
+      - AUTO_SYNC_INTERVAL_MINUTES=${AUTO_SYNC_INTERVAL_MINUTES:-}
+      - AUTO_SYNC_PERIOD=${AUTO_SYNC_PERIOD:-}
+      - AUTO_SYNC_MIN_STARS=${AUTO_SYNC_MIN_STARS:-}
+      - AUTO_SYNC_PER_PAGE=${AUTO_SYNC_PER_PAGE:-}
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-}
+      - STRIPE_PRICE_PRO=${STRIPE_PRICE_PRO:-}
       - LEMON_SQUEEZY_WEBHOOK_SECRET=${LEMON_SQUEEZY_WEBHOOK_SECRET:-}
+      - LEMON_SQUEEZY_VARIANT_PRO=${LEMON_SQUEEZY_VARIANT_PRO:-}
+      - LEMON_SQUEEZY_STORE_SLUG=${LEMON_SQUEEZY_STORE_SLUG:-}
+      - CHECKOUT_URL_PRO=${CHECKOUT_URL_PRO:-}
+      - BILLING_PORTAL_URL=${BILLING_PORTAL_URL:-}
+      - WEBHOOK_MAX_BODY_BYTES=${WEBHOOK_MAX_BODY_BYTES:-}
+    # Needed on Linux; Docker Desktop already provides this name.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /tmp
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     volumes:
       - reporadar_data:/data
+    networks:
+      - reporadar_internal
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
 
   frontend:
     build: ./frontend
     ports:
-      - "8080:8080"
+      # Loopback only: never publish this local single-user app on all interfaces.
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    networks:
+      - reporadar_internal
     restart: unless-stopped
+
+networks:
+  reporadar_internal:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   reporadar_data:

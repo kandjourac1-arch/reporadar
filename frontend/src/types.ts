@@ -317,7 +317,7 @@ export interface PlanLimits {
 }
 
 export interface PlanDefinition {
-  key: "free" | "pro" | "team" | string;
+  key: "free" | "pro" | string;
   name: string;
   price_eur_monthly: number;
   tagline: string;
@@ -329,12 +329,14 @@ export interface PlanDefinition {
 }
 
 export interface SubscriptionState {
-  workspace_id: string;
   plan: string;
   status: string;
+  effective_plan: string;
   billing_provider: string;
   customer_email: string | null;
+  current_period_start: string | null;
   current_period_end: string | null;
+  trial_ends_at: string | null;
   cancel_at_period_end: boolean;
   updated_at: string;
 }
@@ -354,6 +356,9 @@ export interface BillingEventEntry {
   status: string;
   summary: string;
   received_at: string;
+  processed_at?: string | null;
+  attempts?: number;
+  last_error?: string | null;
 }
 
 export interface BillingOverview {
@@ -361,7 +366,7 @@ export interface BillingOverview {
   billing_provider: string;
   stripe_webhook_configured: boolean;
   lemon_squeezy_webhook_configured: boolean;
-  simulation_allowed: boolean;
+  checkout_configured: boolean;
   billing_portal_url: string | null;
   subscription: SubscriptionState;
   effective_features: Record<string, boolean>;
@@ -371,10 +376,24 @@ export interface BillingOverview {
   recent_events: BillingEventEntry[];
 }
 
+export interface CheckoutResponse {
+  checkout_url: string;
+  provider: string;
+}
+
+export interface PortalResponse {
+  portal_url: string;
+}
+
+export interface CompactDatabaseResponse {
+  status: string;
+  size_before_bytes: number;
+  db_size_bytes: number;
+}
+
 export interface UserProfile {
   id: number;
   email: string;
-  workspace_id: string;
   role: string;
   created_at: string;
 }
@@ -386,7 +405,15 @@ export interface AuthTokenResponse {
   user: UserProfile;
 }
 
+export interface HealthStatus {
+  status: string;
+  app: string;
+  version: string;
+}
+
 export interface AuthStatus {
   auth_required: boolean;
+  setup_required: boolean;
+  authenticated: boolean;
   token_ttl_hours: number;
 }

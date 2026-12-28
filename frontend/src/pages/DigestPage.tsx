@@ -473,7 +473,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                 checked={saveDraft}
                 onChange={setSaveDraft}
                 label="Save draft"
-                description="Keep this issue in your local workspace"
+                description="Keep this issue in your local library"
               />
             </div>
           </div>
@@ -694,8 +694,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                       <>
                         Your current plan limits this export format because{" "}
                         <code className="font-mono text-[12px] text-ink">ENFORCE_PLANS=true</code>{" "}
-                        is active. Upgrade to Pro or Team to unlock HTML newsletters and LinkedIn
-                        posts.
+                        is active. Upgrade to Pro to unlock HTML newsletters and LinkedIn posts.
                       </>
                     }
                     action={

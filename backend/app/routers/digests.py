@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from app.schemas import DigestGenerateRequest, DigestResponse, SavedDigestSummary, UserProfile
@@ -10,7 +10,7 @@ from app.services.digest_generator import (
     get_saved_digest,
     list_saved_digests,
 )
-from app.services.security import safe_filename
+from app.services.security import digest_limiter, get_client_ip, safe_filename
 
 router = APIRouter(prefix="/api/digests", tags=["Digests"])
 
@@ -18,30 +18,35 @@ router = APIRouter(prefix="/api/digests", tags=["Digests"])
 @router.post("/generate", response_model=DigestResponse)
 async def create_digest(
     req: DigestGenerateRequest,
-    user: UserProfile = Depends(get_current_user),
+    request: Request,
+    _: UserProfile = Depends(get_current_user),
 ) -> DigestResponse:
-    return await generate_digest(req, workspace_id=user.workspace_id)
+    digest_limiter.check(
+        f"digest:{get_client_ip(request)}",
+        "Too many digest generations. Please wait a moment before retrying.",
+    )
+    return await generate_digest(req)
 
 
 @router.get("", response_model=list[SavedDigestSummary])
-def get_digests(user: UserProfile = Depends(get_current_user)) -> list[SavedDigestSummary]:
-    return list_saved_digests(workspace_id=user.workspace_id)
+def get_digests(_: UserProfile = Depends(get_current_user)) -> list[SavedDigestSummary]:
+    return list_saved_digests()
 
 
 @router.get("/{digest_id}", response_model=DigestResponse)
 def get_digest(
     digest_id: int,
-    user: UserProfile = Depends(get_current_user),
+    _: UserProfile = Depends(get_current_user),
 ) -> DigestResponse:
-    return get_saved_digest(digest_id, workspace_id=user.workspace_id)
+    return get_saved_digest(digest_id)
 
 
 @router.delete("/{digest_id}")
 def delete_digest(
     digest_id: int,
-    user: UserProfile = Depends(get_current_user),
+    _: UserProfile = Depends(get_current_user),
 ) -> dict:
-    delete_saved_digest(digest_id, workspace_id=user.workspace_id)
+    delete_saved_digest(digest_id)
     return {"status": "ok"}
 
 
@@ -49,7 +54,7 @@ def delete_digest(
 def export_digest(
     digest_id: int,
     fmt: str,
-    user: UserProfile = Depends(get_current_user),
+    _: UserProfile = Depends(get_current_user),
 ):
     clean_fmt = fmt.strip().lower()
     if clean_fmt not in ("markdown", "html", "txt", "json"):
@@ -57,7 +62,7 @@ def export_digest(
             status_code=400,
             detail="Unsupported export format. Allowed: markdown, html, txt, json.",
         )
-    digest = get_saved_digest(digest_id, workspace_id=user.workspace_id)
+    digest = get_saved_digest(digest_id)
     base = f"reporadar-digest-{safe_filename(digest.title, fallback='digest')}"
 
     if clean_fmt == "markdown":
@@ -69,7 +74,7 @@ def export_digest(
             },
         )
     if clean_fmt == "html":
-        require_feature("html_newsletter", "HTML newsletter export", workspace_id=user.workspace_id)
+        require_feature("html_newsletter", "HTML newsletter export")
         return HTMLResponse(
             content=digest.html,
             headers={

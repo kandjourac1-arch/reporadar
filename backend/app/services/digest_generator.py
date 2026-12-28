@@ -16,7 +16,6 @@ from app.schemas import (
     TrendItem,
 )
 from app.services.billing import (
-    DEFAULT_WORKSPACE_ID,
     get_effective_entitlements,
     get_effective_plan_key,
     require_feature,
@@ -41,13 +40,20 @@ def _clamp_tweet(text: str, limit: int = X_MAX_CHARS) -> str:
     return textwrap.shorten(cleaned, width=limit, placeholder="...")
 
 
+def _tweet_with_link(text: str, url: str | None) -> str:
+    """Shorten the text, never the link (a truncated URL is a dead link)."""
+    if not url or len(url) > X_MAX_CHARS - 60:
+        return _clamp_tweet(text)
+    return f"{_clamp_tweet(text, X_MAX_CHARS - len(url) - 1)} {url}"
+
+
 def _load_collection_repos_and_notes(
-    collection_id: int, workspace_id: str = DEFAULT_WORKSPACE_ID
+    collection_id: int,
 ) -> tuple[list[RepositorySummary], dict[int, str]]:
     with get_db() as conn:
         col = conn.execute(
-            "SELECT id FROM collections WHERE id = ? AND workspace_id = ?",
-            (collection_id, workspace_id),
+            "SELECT id FROM collections WHERE id = ?",
+            (collection_id,),
         ).fetchone()
         if not col:
             raise HTTPException(status_code=404, detail="Collection not found.")
@@ -67,11 +73,10 @@ def _load_collection_repos_and_notes(
 def _select_repositories(
     req: DigestGenerateRequest,
     max_repos: int,
-    workspace_id: str = DEFAULT_WORKSPACE_ID,
 ) -> tuple[list[RepositorySummary], dict[int, str]]:
     notes_map: dict[int, str] = {}
     if req.collection_id is not None:
-        repos, notes_map = _load_collection_repos_and_notes(req.collection_id, workspace_id=workspace_id)
+        repos, notes_map = _load_collection_repos_and_notes(req.collection_id)
         return repos[:max_repos], notes_map
 
     if req.repo_full_names:
@@ -162,8 +167,10 @@ def _render_markdown(
     date_label: str,
 ) -> str:
     fr = req.output_language == "fr"
-    subtitle = f"{req.edition_label} • {date_label}" if req.edition_label else date_label
-    lines = [f"# {req.title}", f"*{subtitle}*", "", intro, ""]
+    safe_title = escape_md_text(req.title)
+    safe_edition = escape_md_text(req.edition_label)
+    subtitle = f"{safe_edition} • {date_label}" if safe_edition else date_label
+    lines = [f"# {safe_title}", f"*{subtitle}*", "", escape_md_text(intro), ""]
 
     if req.sponsor_label.strip():
         safe_sponsor_label = escape_md_text(req.sponsor_label.strip())
@@ -179,30 +186,32 @@ def _render_markdown(
         repo_label = escape_md_text(e.full_name)
         heading_link = f"[{repo_label}]({safe_repo_url})" if safe_repo_url else repo_label
         lines.append(f"### {idx}. {heading_link}")
+        safe_language = escape_md_text(e.language or "N/A")
         lines.append(
             f"**Stars**: {e.stars:,} | **Forks**: {e.forks:,} | **Viral Score**: {e.viral_score}/100{prov} | "
-            f"**Langage**: {e.language or 'N/A'}"
+            f"**Langage**: {safe_language}"
             if fr
             else f"**Stars**: {e.stars:,} | **Forks**: {e.forks:,} | **Viral Score**: {e.viral_score}/100{prov} | "
-            f"**Language**: {e.language or 'N/A'}"
+            f"**Language**: {safe_language}"
         )
         if e.description:
             lines.append("")
-            lines.append(e.description)
+            lines.append(escape_md_text(e.description))
         if e.notes:
             note_label = "Analyse" if fr else "Takeaway"
             lines.append("")
-            lines.append(f"> **{note_label}**: {e.notes}")
+            lines.append(f"> **{note_label}**: {escape_md_text(e.notes)}")
         lines.append("")
 
     if trends:
         lines.append("## Tendances émergentes" if fr else "## Emerging Trends")
         lines.append("")
         for t in trends[:4]:
+            safe_trend_name = escape_md_text(t.name)
             lines.append(
-                f"- **{t.name}** ({t.repo_count} repos, {t.total_stars:,} stars, Viral moy. {t.avg_viral_score}/100)"
+                f"- **{safe_trend_name}** ({t.repo_count} repos, {t.total_stars:,} stars, Viral moy. {t.avg_viral_score}/100)"
                 if fr
-                else f"- **{t.name}** ({t.repo_count} repos, {t.total_stars:,} stars, avg Viral {t.avg_viral_score}/100)"
+                else f"- **{safe_trend_name}** ({t.repo_count} repos, {t.total_stars:,} stars, avg Viral {t.avg_viral_score}/100)"
             )
         lines.append("")
 
@@ -292,7 +301,8 @@ def _render_html(
         items_html = "".join(
             f'<li style="margin:6px 0;color:#cbd5e1;font-size:13px;">'
             f'<strong style="color:#f8fafc;">{esc(t.name)}</strong> — '
-            f'{t.repo_count} repos, {t.total_stars:,} stars, Viral moy. {t.avg_viral_score}/100</li>'
+            f'{t.repo_count} repos, {t.total_stars:,} stars, '
+            f'{"Viral moy." if fr else "avg Viral"} {t.avg_viral_score}/100</li>'
             for t in trends[:4]
         )
         heading = "Tendances émergentes" if fr else "Emerging Trends"
@@ -353,7 +363,7 @@ def _render_x_thread(
     fr = req.output_language == "fr"
     total_tweets = len(entries) + 2
     if fr:
-        hook = f"1/{total_tweets} {req.title} : {len(entries)} repos GitHub à fort momentum cette semaine (score viral & signaux concrets). Thread :"
+        hook = f"1/{total_tweets} {req.title} : {len(entries)} repos GitHub à fort momentum (score viral & signaux concrets). Thread :"
     else:
         hook = f"1/{total_tweets} {req.title}: {len(entries)} high-momentum GitHub repos gaining traction right now (Viral Score + stats). Thread:"
     tweets = [_clamp_tweet(hook)]
@@ -364,9 +374,9 @@ def _render_x_thread(
         lang = e.language or "Open-source"
         tweet = (
             f"{idx + 1}/{total_tweets} {e.full_name} ({lang}) — "
-            f"{e.stars:,} stars | Viral {e.viral_score}/100. {short_desc} {e.html_url}"
+            f"{e.stars:,} stars | Viral {e.viral_score}/100. {short_desc}"
         )
-        tweets.append(_clamp_tweet(tweet))
+        tweets.append(_tweet_with_link(tweet, e.html_url))
 
     top_trend = trends[0].name if trends else ""
     if fr:
@@ -374,9 +384,7 @@ def _render_x_thread(
         if top_trend:
             outro += f"Tendance n°1 : {top_trend}. "
         if req.cta_text.strip():
-            outro += f"{req.cta_text.strip()}"
-            if cta_url:
-                outro += f" {cta_url}"
+            outro += req.cta_text.strip()
         else:
             outro += "Veille générée avec REPORADAR."
     else:
@@ -384,12 +392,10 @@ def _render_x_thread(
         if top_trend:
             outro += f"Top trend: {top_trend}. "
         if req.cta_text.strip():
-            outro += f"{req.cta_text.strip()}"
-            if cta_url:
-                outro += f" {cta_url}"
+            outro += req.cta_text.strip()
         else:
             outro += "Curated with REPORADAR."
-    tweets.append(_clamp_tweet(outro))
+    tweets.append(_tweet_with_link(outro, cta_url if req.cta_text.strip() else None))
     return tweets
 
 
@@ -422,15 +428,14 @@ def _render_linkedin(
     return "\n".join(lines)
 
 
-def _save_digest(digest: DigestResponse, workspace_id: str = DEFAULT_WORKSPACE_ID) -> int:
-    _, limits = get_effective_entitlements(workspace_id=workspace_id)
-    plan_key = get_effective_plan_key(workspace_id=workspace_id)
+def _save_digest(digest: DigestResponse) -> int:
+    _, limits = get_effective_entitlements()
+    plan_key = get_effective_plan_key()
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         count = int(
             conn.execute(
-                "SELECT COUNT(*) FROM digests WHERE workspace_id = ?",
-                (workspace_id,),
+                "SELECT COUNT(*) FROM digests",
             ).fetchone()[0]
         )
         if settings.enforce_plans and count + 1 > limits.max_saved_digests:
@@ -438,16 +443,15 @@ def _save_digest(digest: DigestResponse, workspace_id: str = DEFAULT_WORKSPACE_I
                 status_code=402,
                 detail=(
                     f"Plan limit reached ({count}/{limits.max_saved_digests} for 'max_saved_digests' on {plan_key.title()} plan). "
-                    "Upgrade in Plans & Billing to increase limits."
+                    "Activate Pro in Plans & Billing to increase limits."
                 ),
             )
         cur = conn.execute(
             """
-            INSERT INTO digests (workspace_id, title, edition_label, output_language, payload_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO digests (title, edition_label, output_language, payload_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
             """,
             (
-                workspace_id,
                 digest.title,
                 digest.edition_label,
                 digest.output_language,
@@ -460,21 +464,20 @@ def _save_digest(digest: DigestResponse, workspace_id: str = DEFAULT_WORKSPACE_I
 
 async def generate_digest(
     req: DigestGenerateRequest,
-    workspace_id: str = DEFAULT_WORKSPACE_ID,
 ) -> DigestResponse:
-    flags, limits = get_effective_entitlements(workspace_id=workspace_id)
+    flags, limits = get_effective_entitlements()
 
     if req.use_ollama:
-        require_feature("ollama_enrichment", "Ollama AI intro enrichment", workspace_id=workspace_id)
+        require_feature("ollama_enrichment", "Ollama AI intro enrichment")
 
     has_branding = bool(
         req.sponsor_label.strip() or req.sponsor_url.strip() or req.cta_text.strip() or req.cta_url.strip()
     )
     if has_branding and settings.enforce_plans and not flags.get("custom_branding", False):
-        require_feature("custom_branding", "Sponsor & CTA branding blocks", workspace_id=workspace_id)
+        require_feature("custom_branding", "Sponsor & CTA branding blocks")
 
     max_repos = min(req.top_n, limits.max_digest_repos)
-    repos, notes_map = _select_repositories(req, max_repos=max_repos, workspace_id=workspace_id)
+    repos, notes_map = _select_repositories(req, max_repos=max_repos)
     if not repos:
         raise HTTPException(
             status_code=404,
@@ -558,23 +561,22 @@ async def generate_digest(
         locked_formats=locked_formats,
     )
     if req.save:
-        digest.id = _save_digest(digest, workspace_id=workspace_id)
+        digest.id = _save_digest(digest)
     return digest
 
 
 def list_saved_digests(
-    limit: int = 30, workspace_id: str = DEFAULT_WORKSPACE_ID
+    limit: int = 30,
 ) -> list[SavedDigestSummary]:
     with get_db() as conn:
         rows = conn.execute(
             """
             SELECT id, title, edition_label, output_language, payload_json, created_at
             FROM digests
-            WHERE workspace_id = ?
             ORDER BY created_at DESC, id DESC
             LIMIT ?
             """,
-            (workspace_id, max(1, min(limit, 100))),
+            (max(1, min(limit, 100)),),
         ).fetchall()
     result: list[SavedDigestSummary] = []
     for r in rows:
@@ -597,12 +599,12 @@ def list_saved_digests(
 
 
 def get_saved_digest(
-    digest_id: int, workspace_id: str = DEFAULT_WORKSPACE_ID
+    digest_id: int,
 ) -> DigestResponse:
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id, payload_json FROM digests WHERE id = ? AND workspace_id = ?",
-            (digest_id, workspace_id),
+            "SELECT id, payload_json FROM digests WHERE id = ?",
+            (digest_id,),
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Digest not found.")
@@ -612,12 +614,12 @@ def get_saved_digest(
 
 
 def delete_saved_digest(
-    digest_id: int, workspace_id: str = DEFAULT_WORKSPACE_ID
+    digest_id: int,
 ) -> None:
     with get_db() as conn:
         cur = conn.execute(
-            "DELETE FROM digests WHERE id = ? AND workspace_id = ?",
-            (digest_id, workspace_id),
+            "DELETE FROM digests WHERE id = ?",
+            (digest_id,),
         )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Digest not found.")

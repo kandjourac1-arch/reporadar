@@ -136,6 +136,15 @@ def _build_deterministic_ideas(repos: list[RepositorySummary]) -> list[IdeaPropo
     return ideas
 
 
+def _text_list(value: object, limit: int) -> list[str]:
+    """Local models often return one string where a list was asked for."""
+    if isinstance(value, str):
+        value = [part.strip(" -*•\t") for part in value.replace(";", "\n").splitlines()]
+    if not isinstance(value, list):
+        return []
+    return [str(part) for part in value if str(part).strip()][:limit]
+
+
 async def generate_ideas(
     repos: list[RepositorySummary], use_ollama: bool = False
 ) -> list[IdeaProposal]:
@@ -175,13 +184,13 @@ async def generate_ideas(
                                     description=str(item.get("description", "")),
                                     problem_solved=str(item.get("problem_solved", "")),
                                     target_audience=str(item.get("target_audience", "Developers")),
-                                    features=[str(f) for f in item.get("features", [])][:6],
+                                    features=_text_list(item.get("features"), 6),
                                     differentiation=str(item.get("differentiation", "")),
-                                    technologies=[str(t) for t in item.get("technologies", [])][:6],
+                                    technologies=_text_list(item.get("technologies"), 6),
                                     architecture=str(item.get("architecture", "")),
                                     difficulty=str(item.get("difficulty", "Medium")),
                                     mvp=str(item.get("mvp", "")),
-                                    roadmap=[str(s) for s in item.get("roadmap", [])][:5],
+                                    roadmap=_text_list(item.get("roadmap"), 5),
                                     source_repos=source_names,
                                     used_ollama=True,
                                 )

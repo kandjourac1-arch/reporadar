@@ -40,7 +40,7 @@ export function ViralScoreBadge({ score, size = "sm" }: Props) {
   const dashOffset = CIRCUMFERENCE * (1 - total / 100);
   const ringSize = size === "lg" ? "h-14 w-14" : "h-10 w-10";
   const description = score.is_provisional
-    ? "Provisional score (fewer than 2 historical snapshots). Measures momentum, not code quality."
+    ? "Provisional score (less than 24 h of history). Measures momentum, not code quality."
     : `Based on ${score.snapshot_count} snapshots. Measures momentum, not code quality.`;
 
   return (
@@ -128,7 +128,7 @@ export function ViralScorePanel({ score }: Props) {
           </div>
           <p className="max-w-sm text-[12.5px] leading-relaxed text-ink-secondary">
             {score.is_provisional
-              ? "Provisional score — sync again later to measure true growth across snapshots."
+              ? "Provisional score — estimated from the average since creation. Sync again after 24 h to measure real growth."
               : `Measured across ${score.snapshot_count} snapshots.`}{" "}
             Momentum signals only, never a proxy for code quality.
           </p>

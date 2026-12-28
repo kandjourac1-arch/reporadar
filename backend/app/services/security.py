@@ -1,15 +1,21 @@
+import ipaddress
 import re
 import threading
 import time
 from collections import deque
-from urllib.parse import urlparse
+from functools import lru_cache
+from urllib.parse import urljoin, urlparse
 
 from fastapi import HTTPException, Request
+
+from app.config import settings
 
 _CONTROL_OR_UNSAFE_URL_RE = re.compile(r"[\x00-\x20\x7f\"'<>()`\\]")
 _FILENAME_SANITIZE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _CSV_DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+_MARKDOWN_SPECIAL_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>~])")
+_WHITESPACE_RE = re.compile(r"\s+")
 
 
 def sanitize_http_url(url: str | None, max_len: int = 2048) -> str | None:
@@ -30,6 +36,21 @@ def sanitize_http_url(url: str | None, max_len: int = 2048) -> str | None:
     if parsed.username is not None or parsed.password is not None:
         return None
     return cleaned
+
+
+def same_origin_redirect(current_url: str, status_code: int, location: str | None) -> str | None:
+    """Return the redirect target when it stays on the same origin, else None.
+
+    Platforms answer 301 for renamed repositories. Credentials are attached to these requests,
+    so a redirect to any other host is never followed.
+    """
+    if status_code not in (301, 302, 307, 308) or not location:
+        return None
+    target = urljoin(current_url, location)
+    before, after = urlparse(current_url), urlparse(target)
+    if (before.scheme, before.netloc) != (after.scheme, after.netloc):
+        return None
+    return target
 
 
 def validate_service_url(url: str | None, *, require_https_unless_local: bool = False) -> str | None:
@@ -54,16 +75,18 @@ def safe_filename(name: str, fallback: str = "export", max_len: int = 80) -> str
 
 
 def escape_md_text(text: str | None) -> str:
-    """Neutralize characters that break Markdown structure or inject links."""
-    if not text:
+    """Neutralize Markdown/HTML structure so untrusted text stays plain inline text.
+
+    Escapes all CommonMark ASCII punctuation (links, emphasis, headings, tables, raw HTML,
+    code spans) and collapses control characters/newlines onto a single line.
+    """
+    if text is None:
         return ""
-    return (
-        str(text)
-        .replace("\r", " ")
-        .replace("\n", " ")
-        .replace("[", "\\[")
-        .replace("]", "\\]")
-    )
+    cleaned = "".join(" " if (ord(ch) < 32 or ord(ch) == 127) else ch for ch in str(text))
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
+    if not cleaned:
+        return ""
+    return _MARKDOWN_SPECIAL_RE.sub(r"\\\1", cleaned)
 
 
 def escape_like_pattern(term: str) -> str:
@@ -81,9 +104,90 @@ def csv_safe(value: object) -> str:
     return text
 
 
+@lru_cache(maxsize=8)
+def _parse_trusted_networks(entries: tuple[str, ...]) -> tuple[ipaddress._BaseNetwork, ...]:
+    networks: list[ipaddress._BaseNetwork] = []
+    for raw in entries:
+        try:
+            networks.append(ipaddress.ip_network(raw.strip(), strict=False))
+        except ValueError:
+            continue
+    return tuple(networks)
+
+
+def _is_trusted_proxy(ip: str) -> bool:
+    networks = _parse_trusted_networks(tuple(settings.trusted_proxies))
+    if not networks:
+        return False
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(addr in net for net in networks)
+
+
+def _valid_ip(value: str | None) -> str | None:
+    if not value:
+        return None
+    candidate = value.strip()
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
 def get_client_ip(request: Request) -> str:
-    """Return direct peer host without trusting spoofable forwarding headers."""
-    return request.client.host if request.client and request.client.host else "unknown"
+    """Resolve the client IP, honoring forwarding headers only from trusted proxies."""
+    peer = request.client.host if request.client and request.client.host else "unknown"
+    if not _is_trusted_proxy(peer):
+        return peer
+    real_ip = _valid_ip(request.headers.get("x-real-ip"))
+    if real_ip:
+        return real_ip
+    forwarded = request.headers.get("x-forwarded-for", "")
+    for part in forwarded.split(","):
+        candidate = _valid_ip(part)
+        if candidate:
+            return candidate
+    return peer
+
+
+def host_allowed(request: Request) -> bool:
+    """Reject unknown Host names, so a hostile domain rebound to 127.0.0.1 cannot read the API.
+
+    IP literals are always accepted: DNS rebinding needs a *name* under the attacker's control.
+    """
+    raw = (request.headers.get("host") or "").strip()
+    if not raw:
+        return True  # HTTP/1.0 clients; browsers always send Host
+    try:
+        hostname = (urlparse(f"//{raw}").hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    return _valid_ip(hostname) is not None or hostname in settings.accepted_hosts()
+
+
+def origin_allowed(request: Request) -> bool:
+    """Validate Origin/Referer for state-changing requests."""
+    origin = request.headers.get("origin")
+    if not origin:
+        referer = request.headers.get("referer")
+        if not referer:
+            return True  # non-browser clients using cookie jars without Origin
+        try:
+            parsed = urlparse(referer)
+            origin = f"{parsed.scheme}://{parsed.netloc}"
+        except ValueError:
+            return False
+    normalized = origin.rstrip("/")
+    allowed = {str(o).rstrip("/") for o in settings.cors_origins}
+    host = request.headers.get("host", "")
+    if host:
+        allowed.add(f"http://{host}")
+        allowed.add(f"https://{host}")
+    return normalized in allowed
 
 
 class SlidingWindowRateLimiter:
@@ -102,7 +206,6 @@ class SlidingWindowRateLimiter:
         for k in expired:
             del self._buckets[k]
         if len(self._buckets) >= self.max_keys:
-            # Drop oldest active entries to keep memory strictly bounded
             oldest_keys = sorted(self._buckets, key=lambda k: self._buckets[k][-1])
             for k in oldest_keys[: max(1, len(self._buckets) - self.max_keys + 1)]:
                 del self._buckets[k]
@@ -133,5 +236,20 @@ class SlidingWindowRateLimiter:
 
 
 auth_login_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
-auth_register_limiter = SlidingWindowRateLimiter(max_requests=15, window_seconds=300)
+auth_setup_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=300)
 sync_force_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60)
+external_api_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60)
+search_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60)
+digest_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
+
+
+def reset_all_limiters() -> None:
+    for limiter in (
+        auth_login_limiter,
+        auth_setup_limiter,
+        sync_force_limiter,
+        external_api_limiter,
+        search_limiter,
+        digest_limiter,
+    ):
+        limiter.reset()

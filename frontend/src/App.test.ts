@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, downloadAuthenticated } from "./api/client";
+import { ApiError, api, downloadAuthenticated, onUnauthorized } from "./api/client";
 import type { ViralScoreResult } from "./types";
 import {
   detectRepositoryInput,
@@ -9,10 +9,16 @@ import {
   parseRepoFullName,
   sanitizeFilename,
 } from "./utils/format";
+import { buildRouteSearch, parseRouteSearch } from "./utils/navigation";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  onUnauthorized(null);
 });
+
+function jsonResponse(status: number, body: unknown) {
+  return { ok: status < 400, status, statusText: "", json: async () => body };
+}
 
 describe("REPORADAR frontend types & utilities", () => {
   it("validates viral score structure", () => {
@@ -131,9 +137,66 @@ describe("REPORADAR frontend types & utilities", () => {
     await expect(api.getDashboard()).rejects.toThrow("GitHub API rate limit exceeded.");
   });
 
-  it("gives helpful hint when backend is unreachable", async () => {
+  it("gives helpful environment-agnostic hint when backend is unreachable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
-    await expect(api.getDashboard()).rejects.toThrow(/start-backend\.bat/i);
+    await expect(api.getDashboard()).rejects.toThrow(/API server/i);
+  });
+
+  it("reports an expired session, but not a wrong password", async () => {
+    const expired = vi.fn();
+    onUnauthorized(expired);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(401, { detail: "Authentication required." }))
+    );
+    await expect(api.login("a@b.co", "wrong")).rejects.toThrow("Authentication required.");
+    expect(expired).not.toHaveBeenCalled();
+
+    const failure = await api.getDashboard().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect((failure as ApiError).status).toBe(401);
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares identical in-flight reads and asks again once they are settled", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, []));
+    vi.stubGlobal("fetch", fetchMock);
+    await Promise.all([api.getCollections(), api.getCollections(), api.getTrends()]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await api.getCollections();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("never answers a read made after a change with data from before it", async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const slowRead = new Promise((resolve) => (release = resolve));
+    const fetchMock = vi
+      .fn()
+      .mockReturnValueOnce(slowRead)
+      .mockResolvedValueOnce(jsonResponse(200, { status: "ok" }))
+      .mockResolvedValueOnce(jsonResponse(200, ["after"]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const before = api.getCollections();
+    await api.deleteCollection(1);
+    await expect(api.getCollections()).resolves.toEqual(["after"]);
+    release(jsonResponse(200, ["before"]));
+    await expect(before).resolves.toEqual(["before"]);
+  });
+
+  it("parses and builds URL route search strings cleanly", () => {
+    expect(parseRouteSearch("")).toEqual({ active: "dashboard", repo: "" });
+    expect(parseRouteSearch("?tab=trending")).toEqual({ active: "trending", repo: "" });
+    expect(parseRouteSearch("?tab=intelligence&repo=tiangolo/fastapi")).toEqual({
+      active: "intelligence",
+      repo: "tiangolo/fastapi",
+    });
+    expect(parseRouteSearch("?tab=nonexistent")).toEqual({ active: "dashboard", repo: "" });
+    expect(buildRouteSearch("dashboard")).toBe("");
+    expect(buildRouteSearch("trending")).toBe("?tab=trending");
+    expect(buildRouteSearch("intelligence", "tiangolo/fastapi")).toBe(
+      "?tab=intelligence&repo=tiangolo%2Ffastapi"
+    );
   });
 
   it("sanitizes downloaded filenames and refuses external download URLs", async () => {

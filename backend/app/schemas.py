@@ -199,6 +199,7 @@ class SyncLogEntry(BaseModel):
 class SnapshotPurgeRequest(BaseModel):
     keep_days: int = Field(default=90, ge=1, le=3650)
     keep_latest_per_repo: int = Field(default=5, ge=1, le=100)
+    confirm: bool = False
 
 
 class SnapshotPurgeResponse(BaseModel):
@@ -303,7 +304,7 @@ class SavedDigestSummary(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# SaaS Plans, Feature Flags & Billing Webhooks
+# Local Plans, Feature Flags & Billing Webhooks
 # ---------------------------------------------------------------------------
 
 
@@ -327,12 +328,14 @@ class PlanDefinition(BaseModel):
 
 
 class SubscriptionState(BaseModel):
-    workspace_id: str = "default"
     plan: str = "free"
-    status: str = "active"
+    status: str = "free"
+    effective_plan: str = "free"
     billing_provider: str = "none"
     customer_email: str | None = None
+    current_period_start: str | None = None
     current_period_end: str | None = None
+    trial_ends_at: str | None = None
     cancel_at_period_end: bool = False
     updated_at: str
 
@@ -352,6 +355,9 @@ class BillingEventEntry(BaseModel):
     status: str
     summary: str
     received_at: str
+    processed_at: str | None = None
+    attempts: int = 1
+    last_error: str | None = None
 
 
 class BillingOverview(BaseModel):
@@ -359,7 +365,7 @@ class BillingOverview(BaseModel):
     billing_provider: str
     stripe_webhook_configured: bool
     lemon_squeezy_webhook_configured: bool
-    simulation_allowed: bool
+    checkout_configured: bool
     billing_portal_url: str | None = None
     subscription: SubscriptionState
     effective_features: dict[str, bool]
@@ -369,19 +375,18 @@ class BillingOverview(BaseModel):
     recent_events: list[BillingEventEntry] = []
 
 
-class PlanSimulateRequest(BaseModel):
-    plan: str = Field(..., pattern="^(free|pro|team)$")
-    customer_email: str | None = Field(default=None, max_length=160)
+class CheckoutRequest(BaseModel):
+    plan: str = Field(default="pro", pattern="^pro$")
 
 
 # ---------------------------------------------------------------------------
-# Multi-user Authentication
+# Local single-user authentication
 # ---------------------------------------------------------------------------
 
 
-class AuthRegisterRequest(BaseModel):
+class AuthSetupRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: str = Field(..., min_length=10, max_length=256)
 
     @field_validator("password")
     @classmethod
@@ -393,13 +398,17 @@ class AuthRegisterRequest(BaseModel):
 
 class AuthLoginRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=160)
-    password: str = Field(..., min_length=1, max_length=128)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=10, max_length=256)
 
 
 class UserProfile(BaseModel):
     id: int
     email: str
-    workspace_id: str
     role: str
     created_at: str
 

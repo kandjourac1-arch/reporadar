@@ -1,6 +1,10 @@
+import asyncio
 import json
 import re
 import tomllib
+from collections.abc import Awaitable
+from typing import Any
+
 import httpx
 from app.config import settings
 from app.db import get_db
@@ -118,104 +122,120 @@ async def analyze_repository(repo: RepositorySummary, use_ollama: bool = False) 
     owner, name = repo.full_name.split("/", 1)
     warnings: list[str] = []
 
-    readme = ""
-    languages: dict[str, int] = {}
-    contents: list[dict] = []
-    recent_commits: int | None = None
-    open_prs: int | None = None
     dep_files: dict[str, str] = {}
+    failures: list[GitHubAPIError] = []
+    unavailable: set[str] = set()
+
+    async def fetch(call: Awaitable[Any], fallback: Any, label: str) -> Any:
+        try:
+            return await call
+        except GitHubAPIError as exc:
+            failures.append(exc)
+            unavailable.add(label)
+            warnings.append(f"{label}: {exc}")
+            return fallback
 
     async with GitHubClient() as gh:
-        try:
-            readme = await gh.get_readme(owner, name)
-        except GitHubAPIError as exc:
-            warnings.append(f"README unavailable: {exc}")
+        readme, languages, contents, recent_commits, open_prs = await asyncio.gather(
+            fetch(gh.get_readme(owner, name), "", "README unavailable"),
+            fetch(gh.get_languages(owner, name), {}, "Languages unavailable"),
+            fetch(gh.get_contents(owner, name), [], "Root structure unavailable"),
+            fetch(gh.get_recent_commits_count(owner, name), None, "Commits sample unavailable"),
+            fetch(gh.get_open_prs_count(owner, name), None, "Open PRs count unavailable"),
+        )
+        if len(failures) == 5:
+            raise failures[0]  # nothing to report on: say so instead of saving an empty report
 
-        try:
-            languages = await gh.get_languages(owner, name)
-        except GitHubAPIError as exc:
-            warnings.append(f"Languages unavailable: {exc}")
+        # Signals look at every root entry; only the displayed list is shortened. GitHub sorts by
+        # name, so "tests" or "requirements.txt" come last in a large repository.
+        root_files = [item["name"] for item in contents if isinstance(item, dict) and "name" in item]
+        main_files = root_files[:40]
+        lower_files = {f.lower() for f in root_files}
 
-        try:
-            contents = await gh.get_contents(owner, name)
-        except GitHubAPIError as exc:
-            warnings.append(f"Root structure unavailable: {exc}")
+        manifests = [
+            target
+            for target in ("package.json", "requirements.txt", "pyproject.toml", "Cargo.toml", "go.mod")
+            if target in root_files
+        ]
+        manifest_texts = await asyncio.gather(
+            *(fetch(gh.get_raw_file(owner, name, m), "", f"Could not read {m}") for m in manifests)
+        )
+        dep_files = {m: text for m, text in zip(manifests, manifest_texts) if text}
 
-        try:
-            recent_commits = await gh.get_recent_commits_count(owner, name)
-        except GitHubAPIError as exc:
-            warnings.append(f"Commits sample unavailable: {exc}")
-
-        try:
-            open_prs = await gh.get_open_prs_count(owner, name)
-        except GitHubAPIError as exc:
-            warnings.append(f"Open PRs count unavailable: {exc}")
-
-        main_files = [item["name"] for item in contents if isinstance(item, dict) and "name" in item][:40]
-        lower_files = {f.lower() for f in main_files}
-
-        for target in ("package.json", "requirements.txt", "pyproject.toml", "Cargo.toml", "go.mod"):
-            if target in main_files:
-                try:
-                    content = await gh.get_raw_file(owner, name, target)
-                    if content:
-                        dep_files[target] = content
-                except GitHubAPIError as exc:
-                    warnings.append(f"Could not read {target}: {exc}")
+    outage = next((f for f in failures if f.status_code == 429 or f.status_code >= 500), None)
+    if outage is not None and get_cached_analysis(repo.id) is not None:
+        # A partial refresh would report missing data as facts ("no tests", "no license") and
+        # replace a complete saved report.
+        raise outage
 
     dependencies = _extract_dependencies(dep_files)
     readme_excerpt = _extract_readme_excerpt(readme)
     top_langs = ", ".join(list(languages.keys())[:5]) or (repo.language or "Unknown")
 
-    signals = {
-        "has_readme": bool(readme.strip()),
-        "has_license": bool(repo.license_name) or any(f.startswith("license") for f in lower_files),
-        "has_tests": any(f in lower_files for f in ("tests", "test", "__tests__", "spec")),
-        "has_ci": ".github" in lower_files or ".gitlab-ci.yml" in lower_files,
-        "has_docker": "dockerfile" in lower_files or "docker-compose.yml" in lower_files or "compose.yaml" in lower_files,
-        "has_dependency_manifest": bool(dep_files),
-    }
+    # Only what could be read is a fact: a signal that is unknown is left out, never "no".
+    signals: dict[str, bool] = {}
+    if "README unavailable" not in unavailable:
+        signals["has_readme"] = bool(readme.strip())
+    structure_known = "Root structure unavailable" not in unavailable
+    if repo.license_name or structure_known:
+        signals["has_license"] = bool(repo.license_name) or any(f.startswith("license") for f in lower_files)
+    if structure_known:
+        signals["has_tests"] = any(f in lower_files for f in ("tests", "test", "__tests__", "spec"))
+        signals["has_ci"] = ".github" in lower_files or ".gitlab-ci.yml" in lower_files
+        signals["has_docker"] = bool(lower_files & {"dockerfile", "docker-compose.yml", "compose.yaml"})
+        signals["has_dependency_manifest"] = bool(manifests)
+
+    def missing(signal: str) -> bool:
+        return signals.get(signal) is False
+
+    def answer(signal: str) -> str:
+        return {True: "yes", False: "no", None: "unknown"}[signals.get(signal)]
 
     commits_label = f"{recent_commits} recent commits sampled (max 30)" if recent_commits is not None else "unavailable"
     prs_label = f"{open_prs} open PRs sampled (max 30)" if open_prs is not None else "unavailable"
 
     strengths_parts = [f"Community traction: {repo.stars:,} stars, {repo.forks:,} forks."]
     strengths_parts.append(f"Activity snapshot: {commits_label}; {prs_label}.")
-    if signals["has_license"]:
+    if signals.get("has_license"):
         strengths_parts.append(f"License detected: {repo.license_name or 'LICENSE file present'}.")
-    if signals["has_tests"]:
+    if signals.get("has_tests"):
         strengths_parts.append("Test directory detected at repository root.")
-    if signals["has_ci"]:
+    if signals.get("has_ci"):
         strengths_parts.append("CI/automation folder (.github/.gitlab-ci.yml) detected.")
 
     limits_parts = [f"Open issues reported by GitHub: {repo.open_issues:,}."]
-    if not signals["has_license"]:
+    if not structure_known:
+        limits_parts.append("Root files could not be read: tests, CI, Docker and manifests are unknown.")
+    if missing("has_license"):
         limits_parts.append("No explicit license detected; check reuse rights before adopting.")
-    if not signals["has_tests"]:
+    if missing("has_tests"):
         limits_parts.append("No standard root-level test directory detected (tests may live elsewhere).")
-    if not signals["has_readme"]:
-        limits_parts.append("README not found or unreadable.")
+    if missing("has_readme"):
+        limits_parts.append("README not found.")
     limits_parts.append("Static metadata analysis only — code was NOT cloned, inspected line-by-line, or executed.")
 
     improvements = []
-    if not signals["has_tests"]:
+    if missing("has_tests"):
         improvements.append("Add automated tests if not already nested in subdirectories.")
-    if not signals["has_ci"]:
+    if missing("has_ci"):
         improvements.append("Add CI workflows for automated linting and tests.")
-    if not signals["has_docker"]:
+    if missing("has_docker"):
         improvements.append("Consider providing a reproducible dev container or setup script.")
-    if not signals["has_license"]:
+    if missing("has_license"):
         improvements.append("Add an explicit OSI-approved LICENSE file.")
+    if not structure_known:
+        improvements.append("Refresh this report once GitHub is reachable to get structural suggestions.")
     if not improvements:
         improvements.append(
             "Expand architectural documentation, benchmark memory usage on modest hardware, and maintain changelog/release notes."
         )
 
-    difficulty_reason = (
-        "Low to Medium (standard dependency manifest detected at root)."
-        if signals["has_dependency_manifest"] and signals["has_readme"]
-        else "Medium (manifest or README not found at root)."
-    )
+    if missing("has_dependency_manifest") or missing("has_readme"):
+        difficulty_reason = "Medium (manifest or README not found at root)."
+    elif signals.get("has_dependency_manifest") and signals.get("has_readme"):
+        difficulty_reason = "Low to Medium (standard dependency manifest detected at root)."
+    else:
+        difficulty_reason = "Unknown (the README or the root files could not be read)."
 
     sections = {
         "1_presentation": (
@@ -225,19 +245,19 @@ async def analyze_repository(repo: RepositorySummary, use_ollama: bool = False) 
             + (f"\n\nREADME excerpt: {readme_excerpt}" if readme_excerpt else "")
         ),
         "2_general_operation": (
-            f"Based on the root structure ({len(main_files)} entries) and README "
+            f"Based on the root structure ({len(root_files)} entries) and README "
             f"({len(readme):,} chars sampled), the repository primarily uses {top_langs}."
         ),
         "3_architecture": (
             f"Root entries: {', '.join(main_files[:18]) or 'not available'}.\n"
-            f"Structural signals — README: {'yes' if signals['has_readme'] else 'no'}, "
-            f"Tests dir: {'yes' if signals['has_tests'] else 'no'}, "
-            f"CI config: {'yes' if signals['has_ci'] else 'no'}, "
-            f"Docker: {'yes' if signals['has_docker'] else 'no'}."
+            f"Structural signals — README: {answer('has_readme')}, "
+            f"Tests dir: {answer('has_tests')}, "
+            f"CI config: {answer('has_ci')}, "
+            f"Docker: {answer('has_docker')}."
         ),
         "4_technologies": (
             f"Languages (bytes ratio): {top_langs}.\n"
-            f"Detected manifests: {', '.join(dep_files.keys()) or 'none at root'}.\n"
+            f"Detected manifests: {', '.join(manifests) or ('none at root' if structure_known else 'unknown')}.\n"
             f"Dependencies sample: {', '.join(dependencies[:15]) or 'none detected'}."
         ),
         "5_strengths": " ".join(strengths_parts),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookmarkPlus,
   CheckCircle2,
@@ -186,7 +186,13 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
     setReloadTick((tick) => tick + 1);
   };
 
+  // Searches can answer out of order (a slow platform, then a quick cached one): only the
+  // latest request may update the page.
+  const latestLoad = useRef(0);
+
   const load = async (targetPage = page) => {
+    const ticket = ++latestLoad.current;
+    const isStale = () => ticket !== latestLoad.current;
     setLoading(true);
     try {
       setError(null);
@@ -210,6 +216,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         });
         if (workspace.trim()) params.set("workspace", workspace.trim());
         const result = await api.searchAllRepositories(params);
+        if (isStale()) return;
         setDiscovered(result.items);
         setTotal(result.total);
         setHasNext(result.has_next);
@@ -228,6 +235,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         // A repository link matching the selected platform is resolved directly.
         if (detectedInput?.explicit && detectedInput.provider === searchScope) {
           const resolved = await api.resolveRepository(term);
+          if (isStale()) return;
           setDiscovered([resolved.repository]);
           setTotal(1);
           setStale(resolved.stale);
@@ -241,6 +249,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         });
         if (searchScope === "bitbucket") params.set("workspace", workspace.trim());
         const result = await api.discoverRepositories(params);
+        if (isStale()) return;
         setDiscovered(result.items);
         setHasNext(result.has_next);
         setStale(result.stale);
@@ -287,6 +296,7 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
         if (parsedForks > 0) params.set("min_forks", String(parsedForks));
         res = await api.getTrending(params);
       }
+      if (isStale()) return;
       setItems(res.items);
       setTotal(res.total);
       setTotalPages(res.total_pages || 1);
@@ -294,9 +304,10 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       if ("available_languages" in res) setAvailableLanguages(res.available_languages || []);
       if ("available_categories" in res) setAvailableCategories(res.available_categories || []);
     } catch (e) {
+      if (isStale()) return;
       setError(e instanceof Error ? e.message : "Failed to load trending repos");
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   };
 
@@ -336,11 +347,15 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
       const res = await api.syncTrending({
         period: syncPeriod,
         language: language.trim() || undefined,
+        category: category.trim() || undefined,
         min_stars: parsedStars,
         per_page: 20,
       });
       setNotice(res.message);
       onSyncComplete?.(res.last_synced_at);
+      // Synced repositories land in the local index: show them, whatever tab was open.
+      setSearch("");
+      setSearchScope("tracked");
       requestReload(1);
     } catch (e) {
       setError(e instanceof Error ? e.message : "GitHub sync failed");
@@ -852,16 +867,16 @@ export function TrendingPage({ onInspectRepo, onSyncComplete }: Props) {
               </label>
 
               <label className="block space-y-1.5">
-                <span className="text-[11px] font-semibold text-ink-secondary">Activity</span>
+                <span className="text-[11px] font-semibold text-ink-secondary">Created</span>
                 <select
                   value={periodFilter}
                   onChange={(e) => setPeriodFilter(e.target.value as "" | "day" | "week" | "month")}
                   className="input-field w-full"
                 >
                   <option value="">Any time</option>
-                  <option value="day">Active today</option>
-                  <option value="week">Active this week</option>
-                  <option value="month">Active this month</option>
+                  <option value="day">In the last day</option>
+                  <option value="week">In the last 7 days</option>
+                  <option value="month">In the last 30 days</option>
                 </select>
               </label>
 

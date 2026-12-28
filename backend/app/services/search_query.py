@@ -26,6 +26,8 @@ class ParsedSearchQuery:
     language: str | None = None
     min_stars: int | None = None
     min_forks: int | None = None
+    max_stars: int | None = None
+    max_forks: int | None = None
     topics: tuple[str, ...] = ()
     owner: str | None = None
     exact_repo: str | None = None
@@ -87,6 +89,33 @@ def _valid_repo_pair(value: str) -> bool:
     return all(part not in (".", "..") for part in (owner, name))
 
 
+def _tighten(
+    bounds: dict[str, tuple[int | None, int | None]],
+    field_name: str,
+    low: int | None,
+    high: int | None,
+) -> None:
+    current_low, current_high = bounds[field_name]
+    if low is not None:
+        current_low = low if current_low is None else max(current_low, low)
+    if high is not None:
+        current_high = high if current_high is None else min(current_high, high)
+    bounds[field_name] = (current_low, current_high)
+
+
+def _operator_bounds(operator: str, amount: int) -> tuple[int | None, int | None]:
+    """Inclusive (low, high) bounds matching GitHub's qualifier semantics."""
+    if operator == ">":
+        return amount + 1, None
+    if operator == ">=":
+        return amount, None
+    if operator == "<":
+        return None, amount - 1
+    if operator == "<=":
+        return None, amount
+    return amount, amount
+
+
 def parse_search_query(raw: str | None) -> ParsedSearchQuery:
     if not raw or not raw.strip():
         return ParsedSearchQuery()
@@ -94,8 +123,10 @@ def parse_search_query(raw: str | None) -> ParsedSearchQuery:
     terms: list[str] = []
     github_terms: list[str] = []
     language: str | None = None
-    min_stars: int | None = None
-    min_forks: int | None = None
+    bounds: dict[str, tuple[int | None, int | None]] = {
+        "stars": (None, None),
+        "forks": (None, None),
+    }
     topics: list[str] = []
     owner: str | None = None
     qualifiers: list[str] = []
@@ -133,10 +164,7 @@ def parse_search_query(raw: str | None) -> ParsedSearchQuery:
                 qualifier = f"{field_name}:{low}..{high}"
                 if qualifier not in qualifiers:
                     qualifiers.append(qualifier)
-                if field_name == "stars":
-                    min_stars = max(min_stars or 0, low)
-                else:
-                    min_forks = max(min_forks or 0, low)
+                _tighten(bounds, field_name, low, high)
             continue
 
         numeric_match = _NUMERIC_QUALIFIER_RE.match(token)
@@ -149,11 +177,7 @@ def parse_search_query(raw: str | None) -> ParsedSearchQuery:
             qualifier = f"{field_name}:{op_suffix}{amount}"
             if qualifier not in qualifiers:
                 qualifiers.append(qualifier)
-            if operator in (">", ">=", "="):
-                if field_name == "stars":
-                    min_stars = max(min_stars or 0, amount)
-                else:
-                    min_forks = max(min_forks or 0, amount)
+            _tighten(bounds, field_name, *_operator_bounds(operator, amount))
             continue
 
         is_quoted = len(token) >= 2 and token[0] == '"' and token[-1] == '"'
@@ -176,8 +200,10 @@ def parse_search_query(raw: str | None) -> ParsedSearchQuery:
         raw=raw.strip()[:300],
         terms=joined_terms,
         language=language,
-        min_stars=min_stars,
-        min_forks=min_forks,
+        min_stars=bounds["stars"][0],
+        min_forks=bounds["forks"][0],
+        max_stars=bounds["stars"][1],
+        max_forks=bounds["forks"][1],
         topics=tuple(topics),
         owner=owner,
         exact_repo=exact_repo,

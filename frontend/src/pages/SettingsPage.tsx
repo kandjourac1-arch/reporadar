@@ -72,6 +72,7 @@ export function SettingsPage() {
   const [keepDays, setKeepDays] = useState("90");
   const [keepLatest, setKeepLatest] = useState("5");
   const [purging, setPurging] = useState(false);
+  const [compacting, setCompacting] = useState(false);
   const [maintenanceNotice, setMaintenanceNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -134,13 +135,39 @@ export function SettingsPage() {
     }
   };
 
-  const handleDownloadBackup = async () => {
+  const handleExportData = async () => {
     try {
       setError(null);
       const stamp = new Date().toISOString().slice(0, 10);
-      await downloadAuthenticated("/api/settings/backup", `reporadar-backup-${stamp}.db`);
+      await downloadAuthenticated("/api/settings/export", `reporadar-export-${stamp}.json`);
+      setMaintenanceNotice("Portable JSON export downloaded (no credentials or sessions included).");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Backup download failed");
+      setError(e instanceof Error ? e.message : "Export failed");
+    }
+  };
+
+  const handleCompactDatabase = async () => {
+    if (
+      !window.confirm(
+        "Run SQLite VACUUM to reclaim disk space? Writes are briefly blocked while compacting."
+      )
+    )
+      return;
+    setCompacting(true);
+    setError(null);
+    setMaintenanceNotice(null);
+    try {
+      const res = await api.compactDatabase();
+      setMaintenanceNotice(
+        `Database compacted: ${formatBytes(res.size_before_bytes)} → ${formatBytes(
+          res.db_size_bytes
+        )}.`
+      );
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Database compaction failed");
+    } finally {
+      setCompacting(false);
     }
   };
 
@@ -180,7 +207,7 @@ export function SettingsPage() {
       ) : (
         <>
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-            {/* Workspace status */}
+            {/* Instance status */}
             <section className="panel p-5 sm:p-6">
               <div className="flex items-center gap-3 border-b border-rule/60 pb-4">
                 <span className="grid h-10 w-10 place-items-center rounded-[13px] border border-accent/25 bg-accent/[0.13] text-accent">
@@ -188,7 +215,7 @@ export function SettingsPage() {
                 </span>
                 <div>
                   <h2 className="font-display text-[17px] font-semibold tracking-[-0.025em] text-ink">
-                    Workspace status
+                    Local instance status
                   </h2>
                   <p className="text-[11.5px] text-ink-muted">
                     Runtime configuration at a glance
@@ -365,19 +392,36 @@ export function SettingsPage() {
             <div className="grid grid-cols-1 gap-4 border-t border-rule/60 pt-5 lg:grid-cols-2">
               <div className="flex flex-col gap-3 rounded-2xl border border-rule/60 bg-canvas/25 p-4">
                 <div>
-                  <p className="text-[13px] font-semibold text-ink">Database backup</p>
+                  <p className="text-[13px] font-semibold text-ink">Portable data export</p>
                   <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">
-                    Download a consistent WAL-safe copy of your local SQLite database.
+                    Download repositories, snapshots, analyses, collections and digests as JSON.
+                    Credentials, sessions and secrets are excluded.
+                  </p>
+                  <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-muted">
+                    For a full SQLite backup or restore, run{" "}
+                    <code className="font-mono">python scripts/backup_db.py</code> and{" "}
+                    <code className="font-mono">python scripts/restore_db.py &lt;backup-file&gt; --confirm</code>.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleDownloadBackup()}
-                  className="btn-primary mt-auto self-start"
-                >
-                  <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
-                  Download backup (.db)
-                </button>
+                <div className="mt-auto flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleExportData()}
+                    className="btn-primary"
+                  >
+                    <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
+                    Export data (JSON)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCompactDatabase()}
+                    disabled={compacting}
+                    className="btn-secondary"
+                  >
+                    <HardDrive className="h-3.5 w-3.5" strokeWidth={1.9} />
+                    {compacting ? "Compacting…" : "Compact database"}
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-col gap-4 rounded-2xl border border-rule/60 bg-canvas/25 p-4">

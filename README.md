@@ -16,11 +16,11 @@
 
 ---
 
-**REPORADAR** is a free, open-source, local-first GitHub intelligence workspace built to run smoothly on modest laptops (tested target: **Intel i7-8650U, 8 GB RAM, integrated graphics**). No mandatory paid APIs, no cloud lock-in, and read-only safety for external repositories.
+**REPORADAR** is a free, open-source, local-first, **single-user** GitHub intelligence app built to run smoothly on modest laptops (tested target: **Intel i7-8650U, 8 GB RAM, integrated graphics**). No mandatory paid APIs, no cloud lock-in, no multi-tenant workspace layer, and read-only safety for external repositories. A one-time local owner account protects the instance (HttpOnly session cookie + CSRF protection).
 
 ## Why REPORADAR?
 
-- **Transparent momentum scoring** — Tracks real growth across dated SQLite snapshots and clearly flags provisional scores (`< 2` snapshots). Never confuses popularity with code quality.
+- **Transparent momentum scoring** — Tracks real growth across dated SQLite snapshots and clearly flags provisional scores (less than 24 h of history). Never confuses popularity with code quality.
 - **Offline-first & rate-limit friendly** — TTL caching (`CACHE_TTL_SECONDS`), saved analysis reports, local WAL-mode SQLite, and instant local search keep you productive on slow or disconnected networks.
 - **Strictly read-only** — Analyzes GitHub metadata, READMEs, and root dependency manifests statically. Never clones or executes untrusted code.
 - **Optional local AI** — Works 100% deterministically out of the box. Connect a local [Ollama](https://ollama.com/) instance anytime for AI-enriched summaries and ideas.
@@ -50,9 +50,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, schema, V
 | **Idea Generator** | Synthesizes original software concepts (problem, audience, differentiation, architecture, MVP, roadmap) from selected repos, with optional Ollama generation and MD/JSON exports. |
 | **Collections** | CRUD collections, notes (upsert), comparison table, side-by-side Viral Score Recharts bar chart, and **Markdown / JSON / CSV** exports (formula-injection hardened). |
 | **Digests & Scheduler** | Built-in digest generation and optional background auto-sync scheduler. |
-| **Open-Core Billing (Optional)** | Disabled by default (`ENFORCE_PLANS=false` keeps all features unlocked locally). Supports optional Stripe / Lemon Squeezy webhook integration for hosted deployments. |
-| **Settings & Maintenance** | Storage stats, sync logs, optional Ollama check, **WAL-safe SQLite backup download**, and snapshot retention/purge (`VACUUM`). |
-| **Account (Optional SaaS)** | Local profile by default; optional multi-user email/password auth when `AUTH_REQUIRED=true`. |
+| **Plans & License (Optional)** | Disabled by default (`ENFORCE_PLANS=false` keeps all features unlocked locally). Free/Pro local license stored in SQLite, updated only through verified Stripe / Lemon Squeezy webhooks; checkout and billing portal via provider API or static links. |
+| **Settings & Maintenance** | Storage stats, sync logs, optional Ollama check (admin), portable **JSON data export** (no secrets), snapshot retention/purge (confirmed), and explicit SQLite **compact** (`VACUUM`) action. Full DB backup/restore runs locally via `scripts/backup_db.py` / `restore_db.py`. |
+| **Account (Single Owner)** | One-time owner setup (`/api/auth/setup`), login/logout, change password; scrypt hashing, HttpOnly cookies, CSRF double-submit, login lockout. Set `AUTH_REQUIRED=false` only on an isolated machine to disable login. |
 
 ## Quick Start (Windows 11)
 
@@ -69,7 +69,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, schema, V
 2. Install Python and Node.js from the links above (only needed once). Install Git too if you plan to clone or update the repository from a terminal.
 3. Double-click **`start-reporadar.bat`** at the root of the extracted folder.
 
-The launcher starts both services, installs missing dependencies on the first run, creates `backend\.env` from `.env.example`, and opens **http://127.0.0.1:5173** automatically. Keep the two REPORADAR terminal windows open while using the application. Close them to stop the application.
+The launcher starts both services, installs missing dependencies on the first run, creates `backend\.env` from `backend\.env.example` if absent, and opens **http://127.0.0.1:5173** automatically. On the first visit, create your local owner account (email + password ≥ 10 characters). Keep the two REPORADAR terminal windows open while using the application. Close them to stop the application.
 
 If the browser does not open, go to **http://127.0.0.1:5173** manually. The API is available at **http://127.0.0.1:8000** and its optional Swagger page at **http://127.0.0.1:8000/docs**.
 
@@ -108,7 +108,7 @@ cd backend
 python -m venv .venv
 # Windows: .\.venv\Scripts\Activate.ps1   |   macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-cp ../.env.example .env
+cp .env.example .env   # optional; defaults are safe (AUTH_REQUIRED=true)
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 # 2. Frontend (new terminal)
@@ -117,26 +117,50 @@ npm ci
 npm run dev
 ```
 
-### Docker Compose (Self-Hosted / Cloud)
+### Docker Compose (local, loopback-only)
 ```bash
+cp .env.example .env   # optional; AUTH_REQUIRED defaults to true
 docker compose up --build
 ```
-The UI will be served on **http://localhost:8080** with persistent SQLite storage in the `reporadar_data` volume.
+The UI is served on **http://127.0.0.1:8080** (published on loopback only; the backend is not exposed directly) with persistent SQLite storage in the `reporadar_data` volume. Both containers run non-root with read-only root filesystems, `cap_drop: ALL` and `no-new-privileges`. If you put your own TLS reverse proxy in front, adjust `TRUSTED_PROXIES` and `PUBLIC_APP_URL`/`CORS_ORIGINS` accordingly.
+
+### Backup, restore & export
+
+```bash
+# Full SQLite online backup + integrity check (local CLI only, mode 0600)
+python scripts/backup_db.py
+# Restore (requires explicit confirmation; a safety backup is taken first)
+# Stop the backend first.
+python scripts/restore_db.py <backup-file> --confirm
+```
+Admins can also download a portable JSON export (repositories, snapshots, analyses, collections, digests — **no** users, sessions, secrets or license rows) from **Settings → Export data (JSON)**.
 
 ## Configuration (`backend/.env`)
 
-All variables are optional. Secrets remain strictly backend-side and are never exposed in the frontend.
+All variables are optional, and an empty value (`KEY=`) means "use the default". Lists accept JSON or commas. Secrets remain strictly backend-side and are never exposed in the frontend.
 
 | Variable | Default | Description |
 |---|---|---|
+| `AUTH_REQUIRED` | `true` | One-time owner setup + login. Set `false` only for a trusted isolated local machine (no login). |
+| `AUTH_SECRET` | *(empty)* | Optional pepper (≥ 32 chars). Empty = auto-generated strong secret persisted in SQLite (`app_meta`); explicit weak/short values are rejected at startup. |
+| `AUTH_TOKEN_TTL_HOURS` | `72` | Session lifetime (1–720). |
+| `MAX_FAILED_LOGINS` / `LOGIN_LOCKOUT_MINUTES` | `5` / `15` | DB-backed login lockout thresholds. |
+| `TRUSTED_PROXIES` | `["127.0.0.1","::1"]` | Peers allowed to supply `X-Forwarded-For` / `X-Real-IP`. |
+| `CORS_ORIGINS` / `PUBLIC_APP_URL` | `http://localhost:5173` | Frontend origin(s) and base URL used for checkout return links. |
+| `ALLOWED_HOSTS` | *(empty)* | Extra host names to accept (e.g. `my-pc.local`). Loopback, IP addresses and the hosts of `CORS_ORIGINS` / `PUBLIC_APP_URL` are always accepted; others get HTTP 400 (DNS-rebinding protection). |
+| `ENABLE_DOCS` | `true` | Interactive `/docs` and `/redoc`; set `false` to hide them. |
 | `GITHUB_TOKEN` | *(empty)* | Raises GitHub API rate limit from 60 to 5,000 req/hr. |
-| `OLLAMA_URL` | `http://localhost:11434` | Optional local Ollama endpoint. |
+| `OLLAMA_URL` | `http://localhost:11434` | Optional local Ollama endpoint (HTTPS required unless localhost/loopback). |
 | `OLLAMA_MODEL` | `llama3.2` | Default Ollama model name. |
 | `CACHE_TTL_SECONDS` | `900` | Sync cache TTL (seconds) to preserve rate limits. |
-| `ENFORCE_PLANS` | `false` | Keeps all features unlocked locally. Set `true` only for hosted SaaS deployments. |
+| `ENFORCE_PLANS` | `false` | Keeps all features unlocked locally. Set `true` to apply Free/Pro local license limits. |
 | `BILLING_PROVIDER` | `none` | Optional: `none` \| `stripe` \| `lemon_squeezy`. |
-| `AUTH_REQUIRED` | `false` | Enable multi-user auth for hosted deployments. Override `AUTH_SECRET` with a strong random value. |
+| `STRIPE_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | *(empty)* | Stripe webhook verification, Checkout/Portal API, and Pro price mapping. |
+| `LEMON_SQUEEZY_WEBHOOK_SECRET`, `LEMON_SQUEEZY_VARIANT_PRO`, `LEMON_SQUEEZY_STORE_SLUG` | *(empty)* | Lemon Squeezy webhook verification and hosted checkout link. |
+| `CHECKOUT_URL_PRO`, `BILLING_PORTAL_URL` | *(empty)* | Optional static hosted links when no provider API key is configured. |
 | `AUTO_SYNC_ENABLED` | `false` | Optional background auto-sync scheduler (off by default to save RAM). |
+
+See `.env.example` (repo root, Docker) and `backend/.env.example` (local dev) for the complete annotated list.
 
 ## Testing & CI
 
@@ -165,9 +189,9 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [C
 ## Roadmap
 
 - [ ] `@testing-library/react` component render tests for pages and `ErrorBoundary`
-- [ ] Snapshot CSV export and DB restore helper from UI
 - [ ] Custom user-defined Trend Detector keyword rules
 - [ ] Optional multi-branch / monorepo manifest detection in Repository Intelligence
+- [ ] Live Stripe / Lemon Squeezy sandbox verification (requires real test accounts)
 
 ## License
 
