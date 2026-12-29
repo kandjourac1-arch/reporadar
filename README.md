@@ -2,28 +2,105 @@
 
 # REPORADAR
 
-**GitHub Trend Intelligence Platform**
+**GitHub trend intelligence that runs on your own machine**
 
 *Discover trends. Understand technology. Create the future.*
 
+[![CI](https://github.com/kandjourac1-arch/reporadar/actions/workflows/ci.yml/badge.svg)](https://github.com/kandjourac1-arch/reporadar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366F1.svg)](LICENSE)
-[![Python 3.12](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![React 18](https://img.shields.io/badge/React-18-06B6D4?logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Local-First](https://img.shields.io/badge/Mode-Local--First%20%7C%20Offline-22C55E)](docs/ARCHITECTURE.md)
+
+<img src="docs/screenshots/dashboard.png" alt="REPORADAR dashboard: tracked repositories, top languages, stars versus forks and emerging trends" width="900">
 
 </div>
 
 ---
 
-**REPORADAR** is a free, open-source, local-first, **single-user** GitHub intelligence app built to run smoothly on modest laptops (tested target: **Intel i7-8650U, 8 GB RAM, integrated graphics**). No mandatory paid APIs, no cloud lock-in, no multi-tenant workspace layer, and read-only safety for external repositories. A one-time local owner account protects the instance (HttpOnly session cookie + CSRF protection).
+**REPORADAR** is a free, open-source, local-first, **single-user** app for following what is moving on GitHub, built to run on modest laptops (tested target: **Intel i7-8650U, 8 GB RAM, integrated graphics**). No paid API, no cloud account, no paywall, and external repositories are only ever read.
 
-## Why REPORADAR?
+- **Transparent momentum score** — built from dated snapshots in SQLite, with every criterion explained. It measures momentum, never code quality.
+- **Offline-first and rate-limit friendly** — TTL caching, saved reports and instant local search keep it useful on a slow or missing network.
+- **Strictly read-only** — reads GitHub metadata, READMEs and root dependency manifests. It never clones or executes third-party code.
+- **Optional local AI** — everything works without it. Connect a local [Ollama](https://ollama.com/) for AI summaries and ideas.
 
-- **Transparent momentum scoring** — Tracks real growth across dated SQLite snapshots and clearly flags provisional scores (less than 24 h of history). Never confuses popularity with code quality.
-- **Offline-first & rate-limit friendly** — TTL caching (`CACHE_TTL_SECONDS`), saved analysis reports, local WAL-mode SQLite, and instant local search keep you productive on slow or disconnected networks.
-- **Strictly read-only** — Analyzes GitHub metadata, READMEs, and root dependency manifests statically. Never clones or executes untrusted code.
-- **Optional local AI** — Works 100% deterministically out of the box. Connect a local [Ollama](https://ollama.com/) instance anytime for AI-enriched summaries and ideas.
+## Quick start
+
+You need [Python 3.11+](https://www.python.org/downloads/) (on Windows, check *Add python.exe to PATH*) and [Node.js 20+](https://nodejs.org/).
+
+```bash
+git clone https://github.com/kandjourac1-arch/reporadar.git
+cd reporadar
+```
+
+No Git? Use **Code → Download ZIP** on GitHub and extract it.
+
+### Windows
+
+Double-click **`start-reporadar.bat`**. It installs missing dependencies on the first run, creates `backend\.env`, starts both services and opens **http://127.0.0.1:5173**. Keep the two REPORADAR terminal windows open; closing them stops the app.
+
+On the first visit, create your local owner account (email and a password of at least 10 characters), then press **Sync GitHub Trends**.
+
+> If `python` opens the Microsoft Store, disable that alias under **Settings → Apps → Advanced app settings → App execution aliases**. `start-backend.bat` also looks for a real Python 3.11+ on its own.
+
+### macOS, Linux or manual setup
+
+```bash
+# 1. Backend
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cp .env.example .env               # optional; the defaults are safe
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# 2. Frontend, in a second terminal
+cd frontend
+npm ci
+npm run dev
+```
+
+The API listens on **http://127.0.0.1:8000** (Swagger at `/docs`), the interface on **http://127.0.0.1:5173**.
+
+### Docker Compose
+
+```bash
+cp .env.example .env               # optional
+docker compose up --build
+```
+
+The interface is served on **http://127.0.0.1:8080**, on loopback only, with SQLite stored in the `reporadar_data` volume. Containers run as non-root with read-only filesystems, `cap_drop: ALL` and `no-new-privileges`. Behind your own TLS reverse proxy, adjust `TRUSTED_PROXIES` and `PUBLIC_APP_URL` / `CORS_ORIGINS`.
+
+> **Tip:** without a token, GitHub allows 60 requests per hour. A `GITHUB_TOKEN` in your `.env` raises that to 5,000.
+
+## Screenshots
+
+**Trending Radar** — the repositories you track, with their score, plus search across other platforms.
+
+<img src="docs/screenshots/trending.png" alt="Trending Radar showing repository cards with stars, forks, language and Viral Score" width="900">
+
+**Repository Intelligence** — a static report with the score broken down criterion by criterion.
+
+<img src="docs/screenshots/intelligence.png" alt="Repository Intelligence report for fastapi/fastapi with its Viral Score breakdown and language chart" width="900">
+
+A score stays marked *Provisional* until there are two snapshots at least 24 hours apart.
+
+## Features
+
+| Module | What it does |
+|---|---|
+| **Dashboard** | Tracked repositories, new in 24 h, saved reports, collections, top languages, star timeline, emerging trends and top projects by Viral Score. |
+| **Trending Radar** | Sync and filter GitHub repositories by period, language, category, stars and forks. Ranked multi-word search with `language:`, `topic:`, `owner:`, `stars:` and `forks:` qualifiers. Sort by stars, score, forks or update date. |
+| **Platform search** | One search across GitHub, GitLab, Codeberg and Gitea (Bitbucket with a workspace). Paste a repository URL, SSH remote or `provider:owner/repo` to open it. |
+| **Viral Score (0–100)** | Star growth (35%), fork progression (20%), development activity (20%), community signals (15%) and growth for its size (10%), each explained. |
+| **Repository Intelligence** | 8-section static report, language chart, root files, dependencies (`package.json`, `requirements.txt`, `pyproject.toml`, `Cargo.toml`, `go.mod`), growth chart, saved offline reports, Markdown and JSON export. |
+| **Trend Detector** | Keyword clusters across tracked repositories, with star totals, average score, top languages and examples. |
+| **Idea Generator** | Project briefs (audience, features, MVP, roadmap) from selected repositories. A local Ollama model proposes ideas; without it, templates are filled from repository data. |
+| **Collections** | Groups of repositories with notes, a comparison table and chart, and Markdown, JSON or CSV export. |
+| **Digest Studio** | Newsletter drafts as Markdown, HTML, X thread and LinkedIn post. Optional background auto-sync. |
+| **Settings & account** | Storage statistics, sync logs, data export, snapshot purge and database compaction. One local owner account with login lockout. |
 
 ## Architecture
 
@@ -31,154 +108,64 @@
 flowchart LR
     UI["React + TS + Tailwind (Vite :5173)"] -->|"/api/*"| API["FastAPI (:8000)"]
     API --> DB[("SQLite (WAL)")]
-    API -.->|"TTL cached read-only"| GH["GitHub REST API"]
+    API -.->|"TTL cached, read-only"| GH["GitHub REST API"]
     API -.->|"Optional"| OL["Ollama (:11434)"]
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, schema, Viral Score formula, and performance decisions.
+The full diagram, storage schema, score formula and performance decisions are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Modules
+## Configuration
 
-| Module | What it does |
-|---|---|
-| **Dashboard** | Tracked repos, new in 24h (`first_seen`), analyzed reports, collections, top languages, snapshot star timeline, emerging trends, and top Viral Score projects. |
-| **Trending Radar** | Sync & filter GitHub repos by period (`day`, `week`, `month`), language (autocomplete), category, min stars/forks, relevance-ranked multi-token search with qualifiers (`language:`, `topic:`, `owner:`, `stars:`, `forks:`), and global sort (`stars`, `viral`, `forks`, `updated`) with pagination. |
-| **Platform search** | Unified **All platforms** search across GitHub, GitLab, Codeberg and Gitea (plus Bitbucket with a workspace), or per-platform discovery. Paste any repository URL, SSH remote or `provider:owner/repo` shorthand to auto-detect and resolve it. Results link to their original platform and are cached locally. |
-| **Viral Score (0–100)** | Weighted scoring: Star Growth (35%), Fork Progression (20%), Dev Activity (20%), Community Signals (15%), Growth for its Size (10%) with per-criterion explanations and visual breakdown bars. |
-| **Repository Intelligence** | 8-section static report, language chart, root file list, dependency detection (`package.json`, `requirements.txt`, `pyproject.toml`, `Cargo.toml`, `go.mod`), snapshot growth chart, saved offline report list, MD/JSON exports, and optional Ollama summary. |
-| **Trend Detector** | Word-boundary keyword clustering across tracked repositories with star totals, average Viral Score, top languages, and clickable samples. |
-| **Idea Generator** | Project briefs (audience, features, MVP, roadmap) from selected repos: a local Ollama model proposes ideas; without it, templates are filled from repository data, with MD/JSON exports. |
-| **Collections** | CRUD collections, notes (upsert), comparison table, side-by-side Viral Score Recharts bar chart, and **Markdown / JSON / CSV** exports (formula-injection hardened). |
-| **Digests & Scheduler** | Built-in digest generation and optional background auto-sync scheduler. |
-| **Settings & Maintenance** | Storage stats, sync logs, optional Ollama check (admin), portable **JSON data export** (no secrets), snapshot retention/purge (confirmed), and explicit SQLite **compact** (`VACUUM`) action. Full DB backup/restore runs locally via `scripts/backup_db.py` / `restore_db.py`. |
-| **Account (Single Owner)** | One-time owner setup (`/api/auth/setup`), login/logout, change password; scrypt hashing, HttpOnly cookies, CSRF double-submit, login lockout. Set `AUTH_REQUIRED=false` only on an isolated machine to disable login. |
-
-## Quick Start (Windows 11)
-
-### Prerequisites
-- **Python 3.11+** — https://www.python.org/downloads/ *(check "Add python.exe to PATH")*
-- **Node.js 20+ LTS** — https://nodejs.org/
-- **Git** — https://git-scm.com/ *(optional when using GitHub's ZIP download)*
-
-> Tip: If `python` opens the Microsoft Store, disable the stub under **Settings → Apps → Advanced app settings → App execution aliases** or use `start-backend.bat`, which locates real Python 3.11+ automatically.
-
-### Launch for non-technical users
-
-1. Download the repository from GitHub with **Code → Download ZIP**, then extract the ZIP.
-2. Install Python and Node.js from the links above (only needed once). Install Git too if you plan to clone or update the repository from a terminal.
-3. Double-click **`start-reporadar.bat`** at the root of the extracted folder.
-
-The launcher starts both services, installs missing dependencies on the first run, creates `backend\.env` from `backend\.env.example` if absent, and opens **http://127.0.0.1:5173** automatically. On the first visit, create your local owner account (email + password ≥ 10 characters). Keep the two REPORADAR terminal windows open while using the application. Close them to stop the application.
-
-If the browser does not open, go to **http://127.0.0.1:5173** manually. The API is available at **http://127.0.0.1:8000** and its optional Swagger page at **http://127.0.0.1:8000/docs**.
-
-### Use the project from GitHub
-
-Without a terminal, open the repository on GitHub, select **Code → Download ZIP**, extract it, and double-click `start-reporadar.bat`.
-
-With GitHub Desktop: select **Code → Open with GitHub Desktop**, clone the repository, choose **Repository → Show in Explorer**, then double-click `start-reporadar.bat`.
-
-With Git installed, run:
-
-```bash
-git clone https://github.com/<OWNER>/<REPOSITORY>.git
-cd <REPOSITORY>
-```
-
-Then, on Windows, double-click `start-reporadar.bat`. To publish your local changes back to your GitHub fork:
-
-```bash
-git add .
-git commit -m "Describe the change"
-git push origin main
-```
-
-> Replace `<OWNER>/<REPOSITORY>` with the repository address shown in GitHub. Do not commit `backend/.env`, `backend/.venv`, `frontend/node_modules`, or SQLite database files.
-
-### Advanced: launch the two services separately
-
-If you prefer separate control, run **`start-backend.bat`** first, then **`start-frontend.bat`**. The two scripts remain available for development and troubleshooting.
-
-### Manual Setup (Windows / macOS / Linux)
-
-```bash
-# 1. Backend
-cd backend
-python -m venv .venv
-# Windows: .\.venv\Scripts\Activate.ps1   |   macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env   # optional; defaults are safe (AUTH_REQUIRED=true)
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-
-# 2. Frontend (new terminal)
-cd frontend
-npm ci
-npm run dev
-```
-
-### Docker Compose (local, loopback-only)
-```bash
-cp .env.example .env   # optional; AUTH_REQUIRED defaults to true
-docker compose up --build
-```
-The UI is served on **http://127.0.0.1:8080** (published on loopback only; the backend is not exposed directly) with persistent SQLite storage in the `reporadar_data` volume. Both containers run non-root with read-only root filesystems, `cap_drop: ALL` and `no-new-privileges`. If you put your own TLS reverse proxy in front, adjust `TRUSTED_PROXIES` and `PUBLIC_APP_URL`/`CORS_ORIGINS` accordingly.
-
-### Backup, restore & export
-
-```bash
-# Full SQLite online backup + integrity check (local CLI only, mode 0600)
-python scripts/backup_db.py
-# Restore (requires explicit confirmation; a safety backup is taken first)
-# Stop the backend first.
-python scripts/restore_db.py <backup-file> --confirm
-```
-Admins can also download a portable JSON export (repositories, snapshots, analyses, collections, digests — **no** users, sessions, secrets or license rows) from **Settings → Export data (JSON)**.
-
-## Configuration (`backend/.env`)
-
-All variables are optional, and an empty value (`KEY=`) means "use the default". Lists accept JSON or commas. Secrets remain strictly backend-side and are never exposed in the frontend.
+All variables are optional, and an empty value (`KEY=`) means "use the default". Lists accept JSON or commas. Secrets stay in the backend and are never sent to the interface. Edit `backend/.env` for a local run, or `.env` at the root for Docker.
 
 | Variable | Default | Description |
 |---|---|---|
-| `AUTH_REQUIRED` | `true` | One-time owner setup + login. Set `false` only for a trusted isolated local machine (no login). |
-| `AUTH_SECRET` | *(empty)* | Optional pepper (≥ 32 chars). Empty = auto-generated strong secret persisted in SQLite (`app_meta`); explicit weak/short values are rejected at startup. |
+| `AUTH_REQUIRED` | `true` | Owner setup and login. Set `false` only on a trusted, isolated machine. |
+| `AUTH_SECRET` | *(empty)* | Optional pepper (32 characters or more). Empty: a strong one is generated and stored in SQLite. |
 | `AUTH_TOKEN_TTL_HOURS` | `72` | Session lifetime (1–720). |
-| `MAX_FAILED_LOGINS` / `LOGIN_LOCKOUT_MINUTES` | `5` / `15` | DB-backed login lockout thresholds. |
-| `TRUSTED_PROXIES` | `["127.0.0.1","::1"]` | Peers allowed to supply `X-Forwarded-For` / `X-Real-IP`. |
-| `CORS_ORIGINS` / `PUBLIC_APP_URL` | `http://localhost:5173` | Frontend origin(s) and public URL of the interface. |
-| `ALLOWED_HOSTS` | *(empty)* | Extra host names to accept (e.g. `my-pc.local`). Loopback, IP addresses and the hosts of `CORS_ORIGINS` / `PUBLIC_APP_URL` are always accepted; others get HTTP 400 (DNS-rebinding protection). |
-| `ENABLE_DOCS` | `true` | Interactive `/docs` and `/redoc`; set `false` to hide them. |
-| `GITHUB_TOKEN` | *(empty)* | Raises GitHub API rate limit from 60 to 5,000 req/hr. |
-| `OLLAMA_URL` | `http://localhost:11434` | Optional local Ollama endpoint (HTTPS required unless localhost/loopback). |
-| `OLLAMA_MODEL` | `llama3.2` | Default Ollama model name. |
-| `CACHE_TTL_SECONDS` | `900` | Sync cache TTL (seconds) to preserve rate limits. |
-| `AUTO_SYNC_ENABLED` | `false` | Optional background auto-sync scheduler (off by default to save RAM). |
+| `MAX_FAILED_LOGINS` / `LOGIN_LOCKOUT_MINUTES` | `5` / `15` | Login lockout thresholds. |
+| `TRUSTED_PROXIES` | `["127.0.0.1","::1"]` | Peers allowed to set `X-Forwarded-For` / `X-Real-IP`. |
+| `CORS_ORIGINS` / `PUBLIC_APP_URL` | `http://localhost:5173` | Origins and public URL of the interface. |
+| `ALLOWED_HOSTS` | *(empty)* | Extra host names to accept, e.g. `my-pc.local`. Loopback, IP addresses and the hosts of the two settings above are always accepted; others get HTTP 400 (DNS-rebinding protection). |
+| `ENABLE_DOCS` | `true` | Serve `/docs` and `/redoc`. |
+| `GITHUB_TOKEN` | *(empty)* | Raises the GitHub rate limit from 60 to 5,000 requests per hour. |
+| `OLLAMA_URL` | `http://localhost:11434` | Local Ollama endpoint (HTTPS required unless it is loopback). |
+| `OLLAMA_MODEL` | `llama3.2` | Ollama model name. |
+| `CACHE_TTL_SECONDS` | `900` | How long a sync is cached. |
+| `AUTO_SYNC_ENABLED` | `false` | Background auto-sync. |
 
-See `.env.example` (repo root, Docker) and `backend/.env.example` (local dev) for the complete annotated list.
+The complete annotated lists are in [`.env.example`](.env.example) (Docker) and [`backend/.env.example`](backend/.env.example) (local).
 
-## Testing & CI
+## Backup, restore and export
 
 ```bash
-# Backend (pytest)
+# Online SQLite backup with an integrity check
+python scripts/backup_db.py
+# Restore: stop the backend first; a safety backup is taken before overwriting
+python scripts/restore_db.py <backup-file> --confirm
+```
+
+**Settings → Export data (JSON)** downloads repositories, snapshots, reports, collections and digests, without users, sessions or secrets.
+
+## Tests and CI
+
+```bash
+# Backend
 cd backend
 python -m compileall -q app tests
 pytest -v
 
-# Frontend (vitest + strict TypeScript + Vite build)
+# Frontend
 cd frontend
 npm test
 npm run build
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs these checks automatically on pushes and pull requests to `main`.
+[GitHub Actions](.github/workflows/ci.yml) runs these checks on pushes and pull requests to `main`.
 
-## Security
+## Contributing and security
 
-Read [SECURITY.md](SECURITY.md) for our vulnerability reporting process and read-only safety invariants.
-
-## Contributing
-
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). To report a vulnerability, follow [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
