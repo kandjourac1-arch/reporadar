@@ -50,7 +50,6 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, schema, V
 | **Idea Generator** | Project briefs (audience, features, MVP, roadmap) from selected repos: a local Ollama model proposes ideas; without it, templates are filled from repository data, with MD/JSON exports. |
 | **Collections** | CRUD collections, notes (upsert), comparison table, side-by-side Viral Score Recharts bar chart, and **Markdown / JSON / CSV** exports (formula-injection hardened). |
 | **Digests & Scheduler** | Built-in digest generation and optional background auto-sync scheduler. |
-| **Plans & License (Optional)** | Disabled by default (`ENFORCE_PLANS=false` keeps all features unlocked locally). Free/Pro local license stored in SQLite, updated only through verified Stripe / Lemon Squeezy webhooks; checkout and billing portal via provider API or static links. |
 | **Settings & Maintenance** | Storage stats, sync logs, optional Ollama check (admin), portable **JSON data export** (no secrets), snapshot retention/purge (confirmed), and explicit SQLite **compact** (`VACUUM`) action. Full DB backup/restore runs locally via `scripts/backup_db.py` / `restore_db.py`. |
 | **Account (Single Owner)** | One-time owner setup (`/api/auth/setup`), login/logout, change password; scrypt hashing, HttpOnly cookies, CSRF double-submit, login lockout. Set `AUTH_REQUIRED=false` only on an isolated machine to disable login. |
 
@@ -146,18 +145,13 @@ All variables are optional, and an empty value (`KEY=`) means "use the default".
 | `AUTH_TOKEN_TTL_HOURS` | `72` | Session lifetime (1–720). |
 | `MAX_FAILED_LOGINS` / `LOGIN_LOCKOUT_MINUTES` | `5` / `15` | DB-backed login lockout thresholds. |
 | `TRUSTED_PROXIES` | `["127.0.0.1","::1"]` | Peers allowed to supply `X-Forwarded-For` / `X-Real-IP`. |
-| `CORS_ORIGINS` / `PUBLIC_APP_URL` | `http://localhost:5173` | Frontend origin(s) and base URL used for checkout return links. |
+| `CORS_ORIGINS` / `PUBLIC_APP_URL` | `http://localhost:5173` | Frontend origin(s) and public URL of the interface. |
 | `ALLOWED_HOSTS` | *(empty)* | Extra host names to accept (e.g. `my-pc.local`). Loopback, IP addresses and the hosts of `CORS_ORIGINS` / `PUBLIC_APP_URL` are always accepted; others get HTTP 400 (DNS-rebinding protection). |
 | `ENABLE_DOCS` | `true` | Interactive `/docs` and `/redoc`; set `false` to hide them. |
 | `GITHUB_TOKEN` | *(empty)* | Raises GitHub API rate limit from 60 to 5,000 req/hr. |
 | `OLLAMA_URL` | `http://localhost:11434` | Optional local Ollama endpoint (HTTPS required unless localhost/loopback). |
 | `OLLAMA_MODEL` | `llama3.2` | Default Ollama model name. |
 | `CACHE_TTL_SECONDS` | `900` | Sync cache TTL (seconds) to preserve rate limits. |
-| `ENFORCE_PLANS` | `false` | Keeps all features unlocked locally. Set `true` to apply Free/Pro local license limits. |
-| `BILLING_PROVIDER` | `none` | Optional: `none` \| `stripe` \| `lemon_squeezy`. |
-| `STRIPE_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PRO` | *(empty)* | Stripe webhook verification, Checkout/Portal API, and Pro price mapping. |
-| `LEMON_SQUEEZY_WEBHOOK_SECRET`, `LEMON_SQUEEZY_VARIANT_PRO`, `LEMON_SQUEEZY_STORE_SLUG` | *(empty)* | Lemon Squeezy webhook verification and hosted checkout link. |
-| `CHECKOUT_URL_PRO`, `BILLING_PORTAL_URL` | *(empty)* | Optional static hosted links when no provider API key is configured. |
 | `AUTO_SYNC_ENABLED` | `false` | Optional background auto-sync scheduler (off by default to save RAM). |
 
 See `.env.example` (repo root, Docker) and `backend/.env.example` (local dev) for the complete annotated list.
@@ -191,10 +185,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [C
 - [ ] `@testing-library/react` component render tests for pages and `ErrorBoundary`
 - [ ] Custom user-defined Trend Detector keyword rules
 - [ ] Optional multi-branch / monorepo manifest detection in Repository Intelligence
-- [ ] Live Stripe / Lemon Squeezy sandbox verification (requires real test accounts)
 
 ## License
-
-For optional funding and managed-hosting ideas, see [Monetization](docs/MONETIZATION.md).
 
 MIT — see [LICENSE](LICENSE).

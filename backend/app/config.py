@@ -39,25 +39,12 @@ class Settings(BaseSettings):
     cache_ttl_seconds: int = 900
     # NoDecode: let the validators below accept "a,b" as well as '["a","b"]'.
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173", "http://127.0.0.1:5173"]
-    # Public URL of the frontend, used to build checkout return URLs.
+    # Public URL of the interface; its host name is accepted by the Host header check.
     public_app_url: str = "http://localhost:5173"
     enable_docs: bool = True
     # Extra Host header values to accept, besides loopback and the hosts of CORS_ORIGINS /
     # PUBLIC_APP_URL. Rejecting unknown hosts protects a local instance from DNS rebinding.
     allowed_hosts: Annotated[list[str], NoDecode] = []
-
-    # Local single-user licensing (Stripe or Lemon Squeezy; all optional).
-    enforce_plans: bool = False
-    billing_provider: str = "none"  # none | stripe | lemon_squeezy
-    stripe_webhook_secret: str | None = None
-    stripe_secret_key: str | None = None
-    stripe_price_pro: str | None = None
-    lemon_squeezy_webhook_secret: str | None = None
-    lemon_squeezy_variant_pro: str | None = None
-    lemon_squeezy_store_slug: str | None = None
-    # Optional hosted checkout links used when no server-side provider API key is configured.
-    checkout_url_pro: str | None = None
-    billing_portal_url: str | None = None
 
     # Local authentication. Enabled by default; first run creates the single owner account.
     auth_required: bool = True
@@ -67,7 +54,6 @@ class Settings(BaseSettings):
     trusted_proxies: Annotated[list[str], NoDecode] = ["127.0.0.1", "::1"]
     max_failed_logins: int = 5
     login_lockout_minutes: int = 15
-    webhook_max_body_bytes: int = 1_048_576
 
     # Background auto-sync scheduler (keeps Viral Score snapshots updated)
     auto_sync_enabled: bool = False
@@ -76,30 +62,13 @@ class Settings(BaseSettings):
     auto_sync_min_stars: int = 100
     auto_sync_per_page: int = 20
 
-    @field_validator(
-        "github_token",
-        "stripe_webhook_secret",
-        "stripe_secret_key",
-        "stripe_price_pro",
-        "lemon_squeezy_webhook_secret",
-        "lemon_squeezy_variant_pro",
-        "lemon_squeezy_store_slug",
-        "checkout_url_pro",
-        "billing_portal_url",
-        mode="before",
-    )
+    @field_validator("github_token", mode="before")
     @classmethod
     def sanitize_optional_str(cls, value: object) -> str | None:
         if value is None:
             return None
         cleaned = str(value).strip()
         return cleaned or None
-
-    @field_validator("billing_provider", mode="before")
-    @classmethod
-    def normalize_billing_provider(cls, value: object) -> str:
-        cleaned = str(value or "none").strip().lower()
-        return cleaned if cleaned in ("none", "stripe", "lemon_squeezy") else "none"
 
     @field_validator("ollama_url", "github_api_base", mode="before")
     @classmethod
@@ -148,11 +117,6 @@ class Settings(BaseSettings):
     @classmethod
     def bound_lockout_minutes(cls, value: int) -> int:
         return max(1, min(int(value), 240))
-
-    @field_validator("webhook_max_body_bytes", mode="after")
-    @classmethod
-    def bound_webhook_size(cls, value: int) -> int:
-        return max(1024, min(int(value), 10_485_760))
 
     @field_validator("auto_sync_per_page", mode="after")
     @classmethod

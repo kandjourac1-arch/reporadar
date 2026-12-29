@@ -174,7 +174,7 @@ export function SettingsPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader
-        index="10"
+        index="09"
         section="System"
         title="Settings & Offline Status"
         description={

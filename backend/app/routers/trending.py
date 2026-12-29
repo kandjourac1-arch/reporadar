@@ -3,7 +3,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.config import settings
 from app.schemas import SnapshotPoint, SyncRequest, SyncResponse, TrendingResponse, UserProfile
 from app.services.auth import get_current_user
-from app.services.billing import require_limit
 from app.services.github_client import GitHubAPIError, GitHubClient
 from app.services.repo_store import (
     get_available_languages,
@@ -71,7 +70,6 @@ async def sync_trending(
     request: Request,
     user: UserProfile = Depends(get_current_user),
 ) -> SyncResponse:
-    require_limit("max_sync_per_page", 0, attempted_add=req.per_page)
     ip = get_client_ip(request)
     external_api_limiter.check(
         f"sync:{ip}",

@@ -34,17 +34,11 @@ from scripts.restore_db import restore_database
 
 
 @contextmanager
-def _temp_sec_env(*, auth_required: bool = True, enforce_plans: bool = False):
+def _temp_sec_env(*, auth_required: bool = True):
     saved = {
         "database_path": settings.database_path,
         "auth_required": settings.auth_required,
         "auth_secret": settings.auth_secret,
-        "enforce_plans": settings.enforce_plans,
-        "billing_provider": settings.billing_provider,
-        "stripe_webhook_secret": settings.stripe_webhook_secret,
-        "stripe_price_pro": settings.stripe_price_pro,
-        "lemon_squeezy_webhook_secret": settings.lemon_squeezy_webhook_secret,
-        "lemon_squeezy_variant_pro": settings.lemon_squeezy_variant_pro,
         "github_api_base": settings.github_api_base,
         "trusted_proxies": list(settings.trusted_proxies),
         "max_failed_logins": settings.max_failed_logins,
@@ -55,12 +49,6 @@ def _temp_sec_env(*, auth_required: bool = True, enforce_plans: bool = False):
     settings.database_path = path
     settings.auth_required = auth_required
     settings.auth_secret = "super-strong-test-secret-key-at-least-32-chars"
-    settings.enforce_plans = enforce_plans
-    settings.billing_provider = "none"
-    settings.stripe_webhook_secret = None
-    settings.stripe_price_pro = None
-    settings.lemon_squeezy_webhook_secret = None
-    settings.lemon_squeezy_variant_pro = None
     settings.github_api_base = "https://api.github.com"
     reset_all_limiters()
     init_db()
@@ -140,10 +128,6 @@ def test_auth_required_blocks_all_protected_endpoints():
             ("POST", "/api/collections", {"json": {"name": "x"}}),
             ("GET", "/api/digests", {}),
             ("POST", "/api/digests/generate", {"json": {"title": "x"}}),
-            ("GET", "/api/billing/plans", {}),
-            ("GET", "/api/billing/events", {}),
-            ("POST", "/api/billing/checkout", {"json": {"plan": "pro"}}),
-            ("POST", "/api/billing/portal", {}),
             ("GET", "/api/settings/status", {}),
             ("GET", "/api/settings/ollama-check", {}),
             ("GET", "/api/settings/export", {}),
@@ -183,7 +167,6 @@ def test_rbac_blocks_regular_user_from_admin_endpoints():
         for method, path, kwargs in [
             ("GET", "/api/settings/export", {}),
             ("GET", "/api/settings/ollama-check", {}),
-            ("GET", "/api/billing/events", {}),
             ("POST", "/api/settings/maintenance/purge-snapshots", {"json": {"keep_days": 30, "confirm": True}}),
             ("POST", "/api/settings/maintenance/compact", {}),
         ]:
@@ -196,14 +179,8 @@ def test_rbac_blocks_regular_user_from_admin_endpoints():
         assert status.json()["ollama_url"] == "configured"
         assert status.json()["recent_sync_logs"] == []
 
-        # Non-admin billing overview hides global webhook events.
-        plans = member.get("/api/billing/plans")
-        assert plans.status_code == 200
-        assert plans.json()["recent_events"] == []
-
         # Owner retains admin access.
         assert owner_client.get("/api/settings/export").status_code == 200
-        assert owner_client.get("/api/billing/events").status_code == 200
         assert (
             owner_client.post(
                 "/api/settings/maintenance/compact", headers={"X-CSRF-Token": owner_csrf}

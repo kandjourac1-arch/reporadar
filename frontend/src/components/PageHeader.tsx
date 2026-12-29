@@ -26,7 +26,7 @@ export function PageHeader({ index, section, title, description, actions, badge 
             <>
               <span className="h-3 w-px bg-rule" aria-hidden="true" />
               <span className="text-[11px] font-medium tabular-nums text-ink-muted">
-                {index} / 10
+                {index} / 9
               </span>
             </>
           )}

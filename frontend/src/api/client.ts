@@ -1,8 +1,6 @@
 import type {
   AuthStatus,
   AuthTokenResponse,
-  BillingOverview,
-  CheckoutResponse,
   CollectionView,
   CompactDatabaseResponse,
   DashboardStats,
@@ -14,7 +12,6 @@ import type {
   IdeaProposal,
   IntelligenceReport,
   OllamaCheckResult,
-  PortalResponse,
   RepositorySearchResponse,
   ResolvedRepository,
   SavedAnalysisSummary,
@@ -259,16 +256,6 @@ export const api = {
   deleteDigest: (digestId: number) =>
     request<{ status: string }>(`/api/digests/${digestId}`, {
       method: "DELETE",
-    }),
-  getBillingOverview: () => request<BillingOverview>("/api/billing/plans"),
-  createCheckout: (plan: "pro" = "pro") =>
-    request<CheckoutResponse>("/api/billing/checkout", {
-      method: "POST",
-      body: JSON.stringify({ plan }),
-    }),
-  openBillingPortal: () =>
-    request<PortalResponse>("/api/billing/portal", {
-      method: "POST",
     }),
   getAuthStatus: () => request<AuthStatus>("/api/auth/status"),
   setup: (email: string, password: string) =>

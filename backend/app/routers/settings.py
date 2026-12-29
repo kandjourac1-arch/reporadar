@@ -11,7 +11,6 @@ from app.config import settings
 from app.db import get_db, get_db_path, init_db
 from app.schemas import SettingsStatus, SnapshotPurgeRequest, SnapshotPurgeResponse, UserProfile
 from app.services.auth import get_current_user, require_admin
-from app.services.billing import get_effective_plan_key
 from app.services.repo_store import (
     compact_database,
     get_last_sync_time,
@@ -23,7 +22,7 @@ from app.services.security import safe_filename, validate_service_url
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
 # Tables intentionally excluded from the portable JSON export: credentials, sessions,
-# password hashes, the generated auth pepper, and external billing identifiers/ledger.
+# password hashes, the generated auth pepper, and the unused tables of the removed billing feature.
 _EXPORT_TABLES = (
     "repositories",
     "repo_snapshots",
@@ -68,8 +67,6 @@ def get_status(user: UserProfile = Depends(get_current_user)) -> SettingsStatus:
         snapshots_count=snapshots,
         db_size_bytes=_db_size_bytes(),
         recent_sync_logs=list_sync_logs(limit=10) if is_admin else [],
-        current_plan=get_effective_plan_key(),
-        enforce_plans=settings.enforce_plans,
     )
 
 

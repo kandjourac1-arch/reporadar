@@ -58,6 +58,8 @@ def _add_column_if_missing(conn: sqlite3.Connection, table: str, column: str, dd
 
 # ---------------------------------------------------------------------------
 # Version 1 — baseline schema (fresh databases use the final single-user shape)
+# `license_state` and `billing_events` belonged to a billing feature that was removed. Nothing reads
+# them any more; the migrations stay as they were, so that existing databases upgrade unchanged.
 # ---------------------------------------------------------------------------
 
 

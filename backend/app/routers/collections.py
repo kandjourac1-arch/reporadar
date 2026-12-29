@@ -5,7 +5,6 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
-from app.config import settings
 from app.db import get_db
 from app.schemas import (
     CollectionCreate,
@@ -15,7 +14,6 @@ from app.schemas import (
     UserProfile,
 )
 from app.services.auth import get_current_user
-from app.services.billing import get_effective_entitlements, get_effective_plan_key, require_feature
 from app.services.repo_store import get_repositories_by_ids, get_repository_by_id, utc_now_iso
 from app.services.security import csv_safe, escape_md_text, safe_filename, sanitize_http_url
 
@@ -80,20 +78,8 @@ def create_collection(
     _: UserProfile = Depends(get_current_user),
 ) -> CollectionView:
     now = utc_now_iso()
-    _, limits = get_effective_entitlements()
-    plan_key = get_effective_plan_key()
     try:
         with get_db() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            count = int(conn.execute("SELECT COUNT(*) FROM collections").fetchone()[0])
-            if settings.enforce_plans and count + 1 > limits.max_collections:
-                raise HTTPException(
-                    status_code=402,
-                    detail=(
-                        f"Plan limit reached ({count}/{limits.max_collections} for 'max_collections' on {plan_key.title()} plan). "
-                        "Activate Pro in Plans & Billing to increase limits."
-                    ),
-                )
             cur = conn.execute(
                 "INSERT INTO collections (name, description, created_at) VALUES (?, ?, ?)",
                 (req.name, req.description, now),
@@ -219,7 +205,6 @@ def export_csv(
     collection_id: int,
     _: UserProfile = Depends(get_current_user),
 ) -> Response:
-    require_feature("csv_export", "CSV collection export")
     col = _get_collection_or_404(collection_id)
     buf = io.StringIO()
     writer = csv.writer(buf)

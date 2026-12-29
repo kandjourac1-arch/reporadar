@@ -26,7 +26,6 @@ def _temp_auth_env(*, auth_required: bool = True):
         "auth_secret": settings.auth_secret,
         "max_failed_logins": settings.max_failed_logins,
         "login_lockout_minutes": settings.login_lockout_minutes,
-        "enforce_plans": settings.enforce_plans,
         "cache_ttl_seconds": settings.cache_ttl_seconds,
     }
     fd, path = tempfile.mkstemp(suffix=".db")
@@ -34,7 +33,6 @@ def _temp_auth_env(*, auth_required: bool = True):
     settings.database_path = path
     settings.auth_required = auth_required
     settings.auth_secret = "test-secret-key-that-is-at-least-32-characters-long"
-    settings.enforce_plans = False
     reset_all_limiters()
     init_db()
     try:

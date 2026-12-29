@@ -2,7 +2,6 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react"
 import type { LucideIcon } from "lucide-react";
 import {
   Brain,
-  CreditCard,
   Flame,
   Folder,
   LayoutDashboard,
@@ -47,9 +46,6 @@ const CollectionsPage = lazy(() =>
 const DigestPage = lazy(() =>
   import("./pages/DigestPage").then((m) => ({ default: m.DigestPage }))
 );
-const BillingPage = lazy(() =>
-  import("./pages/BillingPage").then((m) => ({ default: m.BillingPage }))
-);
 const SettingsPage = lazy(() =>
   import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
 );
@@ -83,9 +79,8 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   {
     title: "System",
     items: [
-      { key: "billing", index: "08", label: "Plans & License", icon: CreditCard, badge: "Optional" },
-      { key: "account", index: "09", label: "Account", icon: UserRound, badge: "Local" },
-      { key: "settings", index: "10", label: "Settings", icon: Settings2 },
+      { key: "account", index: "08", label: "Account", icon: UserRound, badge: "Local" },
+      { key: "settings", index: "09", label: "Settings", icon: Settings2 },
     ],
   },
 ];
@@ -519,8 +514,7 @@ export function App() {
                 {active === "trends" && <TrendsPage onInspectRepo={handleInspectRepo} />}
                 {active === "ideas" && <IdeaGeneratorPage />}
                 {active === "collections" && <CollectionsPage onInspectRepo={handleInspectRepo} />}
-                {active === "digest" && <DigestPage onOpenBilling={() => handleNavigate("billing")} />}
-                {active === "billing" && <BillingPage />}
+                {active === "digest" && <DigestPage />}
                 {active === "account" && <AccountPage onSignedOut={handleSignedOut} />}
                 {active === "settings" && <SettingsPage />}
               </div>

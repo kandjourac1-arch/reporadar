@@ -2,7 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from app.schemas import IntelligenceReport, SavedAnalysisSummary, UserProfile
 from app.services.auth import get_current_user
-from app.services.billing import require_feature
 from app.services.github_client import GitHubAPIError, GitHubClient, validate_repo_segment
 from app.services.intelligence import (
     analyze_repository,
@@ -47,8 +46,6 @@ async def get_repo_intelligence(
             f"intelligence:{get_client_ip(request)}",
             "Too many intelligence refresh requests. Please wait before retrying.",
         )
-    if use_ollama:
-        require_feature("ollama_enrichment", "Ollama AI enrichment")
     try:
         clean_owner = validate_repo_segment(owner, "owner")
         clean_name = validate_repo_segment(name, "repository name")

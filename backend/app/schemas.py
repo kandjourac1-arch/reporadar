@@ -221,8 +221,6 @@ class SettingsStatus(BaseModel):
     snapshots_count: int = 0
     db_size_bytes: int = 0
     recent_sync_logs: list[SyncLogEntry] = []
-    current_plan: str = "free"
-    enforce_plans: bool = False
 
 
 class DashboardStats(BaseModel):
@@ -291,7 +289,6 @@ class DigestResponse(BaseModel):
     html: str
     x_thread: list[str]
     linkedin_post: str
-    locked_formats: list[str] = []
 
 
 class SavedDigestSummary(BaseModel):
@@ -301,82 +298,6 @@ class SavedDigestSummary(BaseModel):
     output_language: str
     repo_count: int
     created_at: str
-
-
-# ---------------------------------------------------------------------------
-# Local Plans, Feature Flags & Billing Webhooks
-# ---------------------------------------------------------------------------
-
-
-class PlanLimits(BaseModel):
-    max_collections: int
-    max_saved_digests: int
-    max_digest_repos: int
-    max_sync_per_page: int
-
-
-class PlanDefinition(BaseModel):
-    key: str
-    name: str
-    price_eur_monthly: int
-    tagline: str
-    recommended: bool = False
-    features: list[str]
-    feature_flags: dict[str, bool]
-    limits: PlanLimits
-    checkout_url: str | None = None
-
-
-class SubscriptionState(BaseModel):
-    plan: str = "free"
-    status: str = "free"
-    effective_plan: str = "free"
-    billing_provider: str = "none"
-    customer_email: str | None = None
-    current_period_start: str | None = None
-    current_period_end: str | None = None
-    trial_ends_at: str | None = None
-    cancel_at_period_end: bool = False
-    updated_at: str
-
-
-class BillingUsage(BaseModel):
-    collections_count: int = 0
-    saved_digests_count: int = 0
-    tracked_repos_count: int = 0
-    saved_analyses_count: int = 0
-
-
-class BillingEventEntry(BaseModel):
-    id: int
-    provider: str
-    event_id: str
-    event_type: str
-    status: str
-    summary: str
-    received_at: str
-    processed_at: str | None = None
-    attempts: int = 1
-    last_error: str | None = None
-
-
-class BillingOverview(BaseModel):
-    enforce_plans: bool
-    billing_provider: str
-    stripe_webhook_configured: bool
-    lemon_squeezy_webhook_configured: bool
-    checkout_configured: bool
-    billing_portal_url: str | None = None
-    subscription: SubscriptionState
-    effective_features: dict[str, bool]
-    effective_limits: PlanLimits
-    usage: BillingUsage
-    plans: list[PlanDefinition]
-    recent_events: list[BillingEventEntry] = []
-
-
-class CheckoutRequest(BaseModel):
-    plan: str = Field(default="pro", pattern="^pro$")
 
 
 # ---------------------------------------------------------------------------

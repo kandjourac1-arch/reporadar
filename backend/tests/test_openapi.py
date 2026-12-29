@@ -39,12 +39,6 @@ def test_openapi_schema_and_core_routes():
         "/api/auth/logout",
         "/api/auth/change-password",
         "/api/auth/me",
-        "/api/billing/plans",
-        "/api/billing/events",
-        "/api/billing/checkout",
-        "/api/billing/portal",
-        "/api/billing/webhooks/stripe",
-        "/api/billing/webhooks/lemon-squeezy",
         "/api/settings/status",
         "/api/settings/export",
         "/api/settings/ollama-check",
@@ -56,10 +50,10 @@ def test_openapi_schema_and_core_routes():
     # Retired SaaS-only endpoints must stay removed.
     for removed in (
         "/api/auth/register",
-        "/api/billing/plan/simulate",
         "/api/settings/backup",
     ):
         assert removed not in paths, f"Unexpected legacy route still exposed: {removed}"
+    assert not [path for path in paths if path.startswith("/api/billing")]
 
 
 def test_settings_schema_never_exposes_secret_fields():
@@ -69,11 +63,7 @@ def test_settings_schema_never_exposes_secret_fields():
         "github_token",
         "auth_secret",
         "database_url",
-        "stripe_webhook_secret",
-        "lemon_squeezy_webhook_secret",
     ):
         assert forbidden not in status_props
-    # Subscription/user schemas must not reintroduce the multi-tenant workspace concept.
-    for schema_name in ("SubscriptionState", "UserProfile"):
-        props = set(spec["components"]["schemas"][schema_name]["properties"].keys())
-        assert "workspace_id" not in props
+    # The user schema must not reintroduce the multi-tenant workspace concept.
+    assert "workspace_id" not in spec["components"]["schemas"]["UserProfile"]["properties"]

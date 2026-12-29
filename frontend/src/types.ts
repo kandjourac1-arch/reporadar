@@ -239,8 +239,6 @@ export interface SettingsStatus {
   snapshots_count: number;
   db_size_bytes: number;
   recent_sync_logs: SyncLogEntry[];
-  current_plan?: string;
-  enforce_plans?: boolean;
 }
 
 export interface OllamaCheckResult {
@@ -297,7 +295,6 @@ export interface DigestResponse {
   html: string;
   x_thread: string[];
   linkedin_post: string;
-  locked_formats: string[];
 }
 
 export interface SavedDigestSummary {
@@ -307,82 +304,6 @@ export interface SavedDigestSummary {
   output_language: string;
   repo_count: number;
   created_at: string;
-}
-
-export interface PlanLimits {
-  max_collections: number;
-  max_saved_digests: number;
-  max_digest_repos: number;
-  max_sync_per_page: number;
-}
-
-export interface PlanDefinition {
-  key: "free" | "pro" | string;
-  name: string;
-  price_eur_monthly: number;
-  tagline: string;
-  recommended: boolean;
-  features: string[];
-  feature_flags: Record<string, boolean>;
-  limits: PlanLimits;
-  checkout_url: string | null;
-}
-
-export interface SubscriptionState {
-  plan: string;
-  status: string;
-  effective_plan: string;
-  billing_provider: string;
-  customer_email: string | null;
-  current_period_start: string | null;
-  current_period_end: string | null;
-  trial_ends_at: string | null;
-  cancel_at_period_end: boolean;
-  updated_at: string;
-}
-
-export interface BillingUsage {
-  collections_count: number;
-  saved_digests_count: number;
-  tracked_repos_count: number;
-  saved_analyses_count: number;
-}
-
-export interface BillingEventEntry {
-  id: number;
-  provider: string;
-  event_id: string;
-  event_type: string;
-  status: string;
-  summary: string;
-  received_at: string;
-  processed_at?: string | null;
-  attempts?: number;
-  last_error?: string | null;
-}
-
-export interface BillingOverview {
-  enforce_plans: boolean;
-  billing_provider: string;
-  stripe_webhook_configured: boolean;
-  lemon_squeezy_webhook_configured: boolean;
-  checkout_configured: boolean;
-  billing_portal_url: string | null;
-  subscription: SubscriptionState;
-  effective_features: Record<string, boolean>;
-  effective_limits: PlanLimits;
-  usage: BillingUsage;
-  plans: PlanDefinition[];
-  recent_events: BillingEventEntry[];
-}
-
-export interface CheckoutResponse {
-  checkout_url: string;
-  provider: string;
-}
-
-export interface PortalResponse {
-  portal_url: string;
 }
 
 export interface CompactDatabaseResponse {

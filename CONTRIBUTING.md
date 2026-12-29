@@ -4,7 +4,7 @@ Thank you for your interest in contributing! Whether you are fixing a bug, impro
 
 ## Guiding Principles
 
-1. **Local-first by default** — No mandatory paid APIs or cloud lock-in (`ENFORCE_PLANS=false` keeps everything unlocked locally).
+1. **Local-first by default** — No mandatory paid APIs, paywall or cloud lock-in.
 2. **Read-only safety** — Never clone or execute untrusted code from external GitHub repositories.
 3. **Modest-hardware efficiency** — Keep RAM, CPU, and bundle sizes lean (target: Intel i7-8650U, 8 GB RAM, integrated graphics).
 4. **Honest data** — Never fabricate metrics or claim code was executed when only static metadata was inspected.

@@ -10,7 +10,6 @@ import {
   Eye,
   FileText,
   Loader2,
-  Lock,
   Megaphone,
   Newspaper,
   PenLine,
@@ -20,15 +19,11 @@ import {
 import { api } from "../api/client";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { PageHeader } from "../components/PageHeader";
-import { EmptyState, Skeleton, Toggle } from "../components/ui";
+import { Skeleton, Toggle } from "../components/ui";
 import type { CollectionView, DigestResponse, SavedDigestSummary } from "../types";
 import { isSafeHttpUrl, triggerTextDownload } from "../utils/format";
 
 type TabKey = "markdown" | "html" | "x" | "linkedin";
-
-interface DigestPageProps {
-  onOpenBilling: () => void;
-}
 
 function FieldLabel({ children }: { children: ReactNode }) {
   return (
@@ -48,7 +43,7 @@ function PreviewTabsSkeleton() {
   );
 }
 
-export function DigestPage({ onOpenBilling }: DigestPageProps) {
+export function DigestPage() {
   const [collections, setCollections] = useState<CollectionView[]>([]);
   const [savedList, setSavedList] = useState<SavedDigestSummary[]>([]);
   const [digest, setDigest] = useState<DigestResponse | null>(null);
@@ -172,15 +167,13 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
     }
   };
 
-  const isLocked = (tab: TabKey) => Boolean(digest && digest.locked_formats.includes(tab));
-
   const downloadCurrent = () => {
     if (!digest) return;
     const base =
       digest.title.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "digest";
     if (activeTab === "markdown") {
       triggerTextDownload(`${base}.md`, digest.markdown, "text/markdown;charset=utf-8");
-    } else if (activeTab === "html" && !isLocked("html")) {
+    } else if (activeTab === "html") {
       triggerTextDownload(`${base}.html`, digest.html, "text/html;charset=utf-8");
     } else if (activeTab === "x") {
       triggerTextDownload(
@@ -188,7 +181,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
         digest.x_thread.join("\n\n---\n\n"),
         "text/plain;charset=utf-8"
       );
-    } else if (activeTab === "linkedin" && !isLocked("linkedin")) {
+    } else if (activeTab === "linkedin") {
       triggerTextDownload(
         `${base}-linkedin.txt`,
         digest.linkedin_post,
@@ -203,8 +196,6 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
     ["x", `X Thread (${digest?.x_thread.length ?? 0})`],
     ["linkedin", "LinkedIn"],
   ];
-
-  const activeLocked = isLocked(activeTab);
 
   return (
     <div className="space-y-6">
@@ -435,7 +426,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                     className="input-field w-full"
                     value={ctaText}
                     onChange={(e) => setCtaText(e.target.value)}
-                    placeholder="Subscribe to Pro"
+                    placeholder="Subscribe to the newsletter"
                   />
                 </label>
                 <label className="block">
@@ -595,7 +586,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {activeTab === "html" && !isLocked("html") && (
+                  {activeTab === "html" && (
                     <button
                       type="button"
                       onClick={() => setShowRawHtml((v) => !v)}
@@ -609,41 +600,37 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                       {showRawHtml ? "Preview" : "Code"}
                     </button>
                   )}
-                  {!activeLocked && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void copyText(
-                            activeTab === "markdown"
-                              ? digest.markdown
-                              : activeTab === "html"
-                              ? digest.html
-                              : activeTab === "x"
-                              ? digest.x_thread.join("\n\n")
-                              : digest.linkedin_post,
-                            activeTab
-                          )
-                        }
-                        className="btn-secondary min-h-0 px-3 py-1.5 text-[11.5px]"
-                      >
-                        {copiedKey === activeTab ? (
-                          <Check className="h-3.5 w-3.5 text-success" strokeWidth={1.9} />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" strokeWidth={1.8} />
-                        )}
-                        {copiedKey === activeTab ? "Copied" : "Copy"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={downloadCurrent}
-                        className="btn-primary min-h-0 px-3.5 py-1.5 text-[11.5px]"
-                      >
-                        <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        Export
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyText(
+                        activeTab === "markdown"
+                          ? digest.markdown
+                          : activeTab === "html"
+                          ? digest.html
+                          : activeTab === "x"
+                          ? digest.x_thread.join("\n\n")
+                          : digest.linkedin_post,
+                        activeTab
+                      )
+                    }
+                    className="btn-secondary min-h-0 px-3 py-1.5 text-[11.5px]"
+                  >
+                    {copiedKey === activeTab ? (
+                      <Check className="h-3.5 w-3.5 text-success" strokeWidth={1.9} />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" strokeWidth={1.8} />
+                    )}
+                    {copiedKey === activeTab ? "Copied" : "Copy"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadCurrent}
+                    className="btn-primary min-h-0 px-3.5 py-1.5 text-[11.5px]"
+                  >
+                    <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
+                    Export
+                  </button>
                 </div>
               </div>
 
@@ -663,9 +650,6 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                     onClick={() => setActiveTab(key)}
                     className={`segmented-item ${activeTab === key ? "is-active" : ""}`}
                   >
-                    {isLocked(key) && (
-                      <Lock className="h-3 w-3 text-warn" strokeWidth={1.9} />
-                    )}
                     {label}
                   </button>
                 ))}
@@ -684,26 +668,7 @@ export function DigestPage({ onOpenBilling }: DigestPageProps) {
                 aria-labelledby={`digest-tab-${activeTab}`}
                 className="flex-1"
               >
-                {activeLocked ? (
-                  <EmptyState
-                    icon={Lock}
-                    tone="accent"
-                    className="border-rule/60 bg-transparent shadow-none"
-                    title="Pro feature locked"
-                    description={
-                      <>
-                        Your current plan limits this export format because{" "}
-                        <code className="font-mono text-[12px] text-ink">ENFORCE_PLANS=true</code>{" "}
-                        is active. Upgrade to Pro to unlock HTML newsletters and LinkedIn posts.
-                      </>
-                    }
-                    action={
-                      <button type="button" onClick={onOpenBilling} className="btn-primary">
-                        View Plans &amp; Billing
-                      </button>
-                    }
-                  />
-                ) : activeTab === "markdown" ? (
+                {activeTab === "markdown" ? (
                   <div className="overflow-hidden rounded-2xl border border-rule/60 bg-canvas/45">
                     <div className="flex items-center justify-between gap-2 border-b border-rule/60 px-4 py-2.5">
                       <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">

@@ -2,6 +2,13 @@
 
 ## [Unreleased] — Local single-user hardening
 
+### Removed
+- Billing: the Free/Pro license, the Stripe and Lemon Squeezy webhooks, checkout and portal, the `/api/billing` routes, the "Plans & License" page and every plan limit. A single-owner local app has nobody to bill. Everything that `ENFORCE_PLANS=false` (the default) unlocked stays available to everyone.
+- The settings `ENFORCE_PLANS`, `BILLING_PROVIDER`, `STRIPE_*`, `LEMON_SQUEEZY_*`, `CHECKOUT_URL_PRO`, `BILLING_PORTAL_URL` and `WEBHOOK_MAX_BODY_BYTES` are ignored if still present in a `.env` file. API fields `current_plan`, `enforce_plans` and `locked_formats` are gone.
+- Nothing is deleted from existing databases: the `license_state` and `billing_events` tables stay, unused.
+
+The entries below describe the release as it was before this removal.
+
 ### Security
 - `AUTH_REQUIRED` now defaults to `true`; one-time owner setup (`POST /api/auth/setup`) replaces public registration. Opaque `srs_…` session tokens are stored only as HMAC-SHA256 hashes with a persistent generated pepper (`app_meta`) and expire/revoke cleanly.
 - Browser sessions use HttpOnly SameSite=Strict `reporadar_session` cookies plus CSRF double-submit (`reporadar_csrf` / `X-CSRF-Token`) and Origin validation; the SPA no longer keeps bearer tokens in `localStorage`. Bearer tokens remain accepted for local scripts.

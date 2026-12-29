@@ -41,7 +41,6 @@ def _raw_repo(repo_id: int, full_name: str) -> dict:
 def test_compact_snapshot_stats_match_full_history_scores(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "perf.db"))
     monkeypatch.setattr(settings, "auth_required", False)
-    monkeypatch.setattr(settings, "enforce_plans", False)
     init_db()
 
     now = datetime.now(timezone.utc)
@@ -101,7 +100,6 @@ def test_compact_snapshot_stats_match_full_history_scores(tmp_path, monkeypatch)
 def test_viral_sorted_query_matches_naive_scoring(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "perf2.db"))
     monkeypatch.setattr(settings, "auth_required", False)
-    monkeypatch.setattr(settings, "enforce_plans", False)
     init_db()
 
     now = datetime.now(timezone.utc)

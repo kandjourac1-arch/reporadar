@@ -1,14 +1,11 @@
 """Regression tests: each one reproduces a defect that existed before its fix."""
 
 import asyncio
-import hashlib
-import hmac
 import json
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
-from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -17,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.config import BACKEND_DIR, Settings, settings
 from app.db import get_db, init_db
 from app.main import app
-from app.services import billing, digest_generator, scheduler
+from app.services import digest_generator, scheduler
 from app.services.discovery import (
     RepositoryReference,
     fetch_discovery,
@@ -71,7 +68,6 @@ def _raw(repo_id: int, full_name: str, stars: int = 1000, forks: int = 100, **ex
 def db(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "database_path", str(tmp_path / "test.db"))
     monkeypatch.setattr(settings, "auth_required", False)
-    monkeypatch.setattr(settings, "enforce_plans", False)
     reset_all_limiters()
     init_db()
     yield
@@ -219,14 +215,6 @@ def test_unknown_host_is_rejected_but_local_names_and_ips_work(client):
     for host in ("localhost:8000", "127.0.0.1:8000", "[::1]:8000", "192.168.1.20:8080"):
         assert status(host) == 200, host
     assert status("load-balancer", "/api/health") == 200
-
-
-def test_webhooks_accept_any_host(client, monkeypatch):
-    monkeypatch.setattr(settings, "stripe_webhook_secret", None)
-    response = client.post(
-        "/api/billing/webhooks/stripe", content=b"{}", headers={"Host": "hooks.example.com"}
-    )
-    assert response.status_code == 503  # reached the handler: only the secret is missing
 
 
 # --- GitHub client ---------------------------------------------------------
@@ -414,148 +402,6 @@ async def test_auto_sync_survives_a_failed_round(monkeypatch):
     monkeypatch.setattr(scheduler.asyncio, "wait_for", no_wait)
     await scheduler.auto_sync_loop(stop)
     assert rounds == 2
-
-
-# --- Billing ---------------------------------------------------------------
-
-
-@pytest.fixture
-def stripe(client, monkeypatch):
-    monkeypatch.setattr(settings, "enforce_plans", True)
-    monkeypatch.setattr(settings, "billing_provider", "stripe")
-    monkeypatch.setattr(settings, "stripe_webhook_secret", "whsec_test")
-    monkeypatch.setattr(settings, "stripe_price_pro", "price_pro")
-    clock = iter(range(int(time.time()) - 1000, int(time.time())))
-
-    def send(event_type: str, obj: dict) -> dict:
-        created = next(clock)
-        event = {"id": f"evt_{created}", "type": event_type, "created": created, "data": {"object": obj}}
-        payload, stamp = json.dumps(event).encode(), str(int(time.time()))
-        signature = hmac.new(b"whsec_test", f"{stamp}.".encode() + payload, hashlib.sha256).hexdigest()
-        response = client.post(
-            "/api/billing/webhooks/stripe",
-            content=payload,
-            headers={"Stripe-Signature": f"t={stamp},v1={signature}"},
-        )
-        assert response.status_code == 200
-        return client.get("/api/billing/plans").json()["subscription"]
-
-    return send
-
-
-def _subscription(sub: str, price: str, status: str = "active", customer: str = "cus_1") -> dict:
-    """Shape used since API 2025-03-31: the period sits on the item."""
-    item = {"price": {"id": price}, "current_period_end": int(time.time()) + 86400}
-    return {"id": sub, "customer": customer, "status": status, "items": {"data": [item]}}
-
-
-def test_stripe_current_api_shape_and_foreign_events(stripe):
-    state = stripe("customer.subscription.created", _subscription("sub_1", "price_pro"))
-    assert state["effective_plan"] == "pro"
-    assert state["current_period_end"] is not None
-
-    # Same Stripe account, but another product, another subscription or another customer.
-    stripe("customer.subscription.updated", _subscription("sub_2", "price_other"))
-    stripe("customer.subscription.updated", _subscription("sub_3", "price_pro", status="canceled"))
-    refund = {"customer": "cus_2", "amount": 100, "amount_refunded": 100, "refunded": True}
-    assert stripe("charge.refunded", refund)["effective_plan"] == "pro"
-
-    period_end = int(time.time()) + 86400 * 31
-    invoice = {
-        "customer": "cus_1",
-        "parent": {"subscription_details": {"subscription": "sub_1"}},
-        "lines": {
-            "data": [
-                {
-                    "pricing": {"price_details": {"price": "price_pro"}},
-                    "period": {"end": period_end},
-                }
-            ]
-        },
-    }
-    assert stripe("invoice.payment_failed", invoice)["status"] == "past_due"
-    paid = stripe("invoice.paid", invoice)
-    assert paid["effective_plan"] == "pro"
-    assert datetime.fromisoformat(paid["current_period_end"]).timestamp() == period_end
-
-    assert stripe("charge.refunded", {**refund, "customer": "cus_1"})["status"] == "refunded"
-
-
-@pytest.fixture
-def lemon(client, monkeypatch):
-    monkeypatch.setattr(settings, "enforce_plans", True)
-    monkeypatch.setattr(settings, "billing_provider", "lemon_squeezy")
-    monkeypatch.setattr(settings, "lemon_squeezy_webhook_secret", "ls_test")
-    monkeypatch.setattr(settings, "lemon_squeezy_variant_pro", "42")
-    minutes = iter(range(1000, 0, -1))
-
-    def send(event_name: str, data_type: str, data_id: str, **attributes) -> dict:
-        attributes = {"customer_id": 7, "updated_at": _ago(minutes=next(minutes)), **attributes}
-        body = {
-            # The same value for every event: it may identify the endpoint, not the delivery.
-            "meta": {"event_name": event_name, "webhook_id": "endpoint-1"},
-            "data": {"type": data_type, "id": data_id, "attributes": attributes},
-        }
-        payload = json.dumps(body).encode()
-        signature = hmac.new(b"ls_test", payload, hashlib.sha256).hexdigest()
-        response = client.post(
-            "/api/billing/webhooks/lemon-squeezy", content=payload, headers={"X-Signature": signature}
-        )
-        assert response.status_code == 200
-        return client.get("/api/billing/plans").json()["subscription"]
-
-    return send
-
-
-def test_lemon_squeezy_documented_shapes_and_foreign_events(lemon):
-    renews = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
-    created = lemon(
-        "subscription_created", "subscriptions", "9", variant_id=42, status="active", renews_at=renews
-    )
-    assert created["effective_plan"] == "pro"
-
-    lemon("order_refunded", "orders", "1", first_order_item={"variant_id": 99}, status="refunded")
-    lemon("subscription_expired", "subscriptions", "10", variant_id=99, status="expired")
-    unchanged = lemon(
-        "order_refunded", "orders", "2", first_order_item={"variant_id": 42}, status="partial_refund"
-    )
-    assert unchanged["effective_plan"] == "pro"
-
-    # Invoices name their subscription in `subscription_id` and carry no variant.
-    failed = lemon("subscription_payment_failed", "subscription-invoices", "5", subscription_id=9)
-    assert failed["status"] == "past_due"
-    recovered = lemon("subscription_payment_success", "subscription-invoices", "6", subscription_id=9)
-    assert recovered["effective_plan"] == "pro"
-    assert recovered["current_period_end"] is not None
-
-    refunded = lemon(
-        "order_refunded", "orders", "3", first_order_item={"variant_id": 42}, status="refunded"
-    )
-    assert refunded["effective_plan"] == "free"
-
-
-def test_lemon_checkout_url_encodes_the_email(monkeypatch):
-    monkeypatch.setattr(settings, "lemon_squeezy_store_slug", "acme")
-    monkeypatch.setattr(settings, "lemon_squeezy_variant_pro", "42")
-    url = billing._lemon_checkout_url("pro", "me+x&checkout[discount_code]=FREE@example.com")
-    query = parse_qs(urlsplit(url).query)
-    assert query["checkout[email]"] == ["me+x&checkout[discount_code]=FREE@example.com"]
-    assert "checkout[discount_code]" not in query
-
-
-def test_event_being_processed_asks_the_provider_to_retry(client):
-    claim = dict(provider="stripe", event_id="evt_1", event_type="x", provider_event_at=_ago(), payload=b"")
-    with get_db() as conn:
-        conn.execute(
-            """
-            INSERT INTO billing_events (provider, event_id, event_type, status, received_at, attempts)
-            VALUES ('stripe', 'evt_1', 'x', 'processing', ?, 1)
-            """,
-            (_ago(),),
-        )
-    with pytest.raises(billing.HTTPException) as error:
-        billing._process_event(**claim, handler=lambda _: {})
-    assert error.value.status_code == 409
 
 
 # --- Digests and ideas -----------------------------------------------------

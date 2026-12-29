@@ -6,7 +6,6 @@ export type NavKey =
   | "ideas"
   | "collections"
   | "digest"
-  | "billing"
   | "account"
   | "settings";
 
@@ -18,7 +17,6 @@ export const VALID_NAV_KEYS: readonly NavKey[] = [
   "ideas",
   "collections",
   "digest",
-  "billing",
   "account",
   "settings",
 ] as const;

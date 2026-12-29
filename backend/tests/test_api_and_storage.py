@@ -15,19 +15,17 @@ def _setup_temp_db():
     prev = (
         settings.database_path,
         settings.auth_required,
-        settings.enforce_plans,
     )
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     settings.database_path = path
     settings.auth_required = False
-    settings.enforce_plans = False
     init_db()
     return prev, path
 
 
 def _cleanup_temp_db(prev, path: str) -> None:
-    settings.database_path, settings.auth_required, settings.enforce_plans = prev
+    settings.database_path, settings.auth_required = prev
     for suffix in ("", "-wal", "-shm"):
         candidate = path + suffix
         if os.path.exists(candidate):

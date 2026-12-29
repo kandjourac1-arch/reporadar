@@ -8,7 +8,6 @@ from app.config import settings
 from app.db import init_db
 from app.routers import (
     auth,
-    billing,
     collections,
     dashboard,
     digests,
@@ -23,7 +22,6 @@ from app.services.auth import validate_auth_configuration
 from app.services.scheduler import auto_sync_loop
 from app.services.security import host_allowed, origin_allowed
 
-_WEBHOOK_PREFIX = "/api/billing/webhooks/"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
@@ -65,8 +63,8 @@ def _reject_untrusted_request(request: Request) -> JSONResponse | None:
     website open in the owner's browser could modify the local instance.
     """
     path = request.url.path
-    if path.startswith(_WEBHOOK_PREFIX) or path == "/api/health":
-        return None  # webhooks are authenticated by their signature
+    if path == "/api/health":
+        return None
     if not host_allowed(request):
         return JSONResponse(
             status_code=400,
@@ -88,7 +86,7 @@ async def add_security_headers(request: Request, call_next):
     )
     response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
     path = request.url.path
-    if path.startswith(("/api/auth", "/api/settings/export", "/api/settings/maintenance", "/api/billing")):
+    if path.startswith(("/api/auth", "/api/settings/export", "/api/settings/maintenance")):
         response.headers.setdefault("Cache-Control", "no-store")
     proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip().lower()
     if proto == "https":
@@ -115,7 +113,6 @@ app.include_router(trends.router)
 app.include_router(ideas.router)
 app.include_router(collections.router)
 app.include_router(digests.router)
-app.include_router(billing.router)
 app.include_router(settings_router.router)
 
 

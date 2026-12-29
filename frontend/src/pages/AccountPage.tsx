@@ -116,7 +116,7 @@ export function AccountPage({ onSignedIn, onSignedOut }: Props) {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
-        index="09"
+        index="08"
         section="System"
         title="Local Owner Account"
         description="Single-owner local authentication with scrypt password hashing, HttpOnly session cookies, and CSRF protection."

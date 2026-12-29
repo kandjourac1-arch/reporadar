@@ -3,7 +3,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from app.schemas import DigestGenerateRequest, DigestResponse, SavedDigestSummary, UserProfile
 from app.services.auth import get_current_user
-from app.services.billing import require_feature
 from app.services.digest_generator import (
     delete_saved_digest,
     generate_digest,
@@ -74,7 +73,6 @@ def export_digest(
             },
         )
     if clean_fmt == "html":
-        require_feature("html_newsletter", "HTML newsletter export")
         return HTMLResponse(
             content=digest.html,
             headers={

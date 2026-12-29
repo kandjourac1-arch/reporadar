@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
-from app.config import settings
 from app.db import get_db
 from app.schemas import (
     DigestGenerateRequest,
@@ -14,11 +13,6 @@ from app.schemas import (
     RepositorySummary,
     SavedDigestSummary,
     TrendItem,
-)
-from app.services.billing import (
-    get_effective_entitlements,
-    get_effective_plan_key,
-    require_feature,
 )
 from app.services.intelligence import try_ollama_generate
 from app.services.repo_store import (
@@ -72,12 +66,11 @@ def _load_collection_repos_and_notes(
 
 def _select_repositories(
     req: DigestGenerateRequest,
-    max_repos: int,
 ) -> tuple[list[RepositorySummary], dict[int, str]]:
     notes_map: dict[int, str] = {}
     if req.collection_id is not None:
         repos, notes_map = _load_collection_repos_and_notes(req.collection_id)
-        return repos[:max_repos], notes_map
+        return repos[: req.top_n], notes_map
 
     if req.repo_full_names:
         repos: list[RepositorySummary] = []
@@ -87,7 +80,7 @@ def _select_repositories(
             if repo and repo.id not in seen:
                 repos.append(repo)
                 seen.add(repo.id)
-        return repos[:max_repos], notes_map
+        return repos[: req.top_n], notes_map
 
     items, _ = query_repositories(
         language=req.language,
@@ -95,7 +88,7 @@ def _select_repositories(
         period=req.period,
         sort_by=req.sort_by,
         page=1,
-        page_size=min(req.top_n, max_repos),
+        page_size=req.top_n,
     )
     if not items and req.period is not None:
         # Graceful fallback when tracked repos are older than the selected period window
@@ -105,9 +98,9 @@ def _select_repositories(
             period=None,
             sort_by=req.sort_by,
             page=1,
-            page_size=min(req.top_n, max_repos),
+            page_size=req.top_n,
         )
-    return items[:max_repos], notes_map
+    return items[: req.top_n], notes_map
 
 
 def _default_intro(req: DigestGenerateRequest, entries: list[DigestRepoEntry], trends: list[TrendItem]) -> str:
@@ -429,23 +422,7 @@ def _render_linkedin(
 
 
 def _save_digest(digest: DigestResponse) -> int:
-    _, limits = get_effective_entitlements()
-    plan_key = get_effective_plan_key()
     with get_db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        count = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM digests",
-            ).fetchone()[0]
-        )
-        if settings.enforce_plans and count + 1 > limits.max_saved_digests:
-            raise HTTPException(
-                status_code=402,
-                detail=(
-                    f"Plan limit reached ({count}/{limits.max_saved_digests} for 'max_saved_digests' on {plan_key.title()} plan). "
-                    "Activate Pro in Plans & Billing to increase limits."
-                ),
-            )
         cur = conn.execute(
             """
             INSERT INTO digests (title, edition_label, output_language, payload_json, created_at)
@@ -465,19 +442,7 @@ def _save_digest(digest: DigestResponse) -> int:
 async def generate_digest(
     req: DigestGenerateRequest,
 ) -> DigestResponse:
-    flags, limits = get_effective_entitlements()
-
-    if req.use_ollama:
-        require_feature("ollama_enrichment", "Ollama AI intro enrichment")
-
-    has_branding = bool(
-        req.sponsor_label.strip() or req.sponsor_url.strip() or req.cta_text.strip() or req.cta_url.strip()
-    )
-    if has_branding and settings.enforce_plans and not flags.get("custom_branding", False):
-        require_feature("custom_branding", "Sponsor & CTA branding blocks")
-
-    max_repos = min(req.top_n, limits.max_digest_repos)
-    repos, notes_map = _select_repositories(req, max_repos=max_repos)
+    repos, notes_map = _select_repositories(req)
     if not repos:
         raise HTTPException(
             status_code=404,
@@ -508,13 +473,6 @@ async def generate_digest(
     now_iso = utc_now_iso()
     date_label = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    locked_formats: list[str] = []
-    if settings.enforce_plans:
-        if not flags.get("html_newsletter", False):
-            locked_formats.append("html")
-        if not flags.get("linkedin_post", False):
-            locked_formats.append("linkedin")
-
     markdown = _render_markdown(
         req=req,
         intro=intro,
@@ -525,9 +483,7 @@ async def generate_digest(
         date_label=date_label,
     )
     html_doc = (
-        ""
-        if "html" in locked_formats
-        else _render_html(
+        _render_html(
             req=req,
             intro=intro,
             entries=entries,
@@ -539,9 +495,7 @@ async def generate_digest(
     )
     x_thread = _render_x_thread(req, entries, trends, cta_url)
     linkedin_post = (
-        ""
-        if "linkedin" in locked_formats
-        else _render_linkedin(req, intro, entries, trends, cta_url)
+        _render_linkedin(req, intro, entries, trends, cta_url)
     )
 
     digest = DigestResponse(
@@ -558,7 +512,6 @@ async def generate_digest(
         html=html_doc,
         x_thread=x_thread,
         linkedin_post=linkedin_post,
-        locked_formats=locked_formats,
     )
     if req.save:
         digest.id = _save_digest(digest)

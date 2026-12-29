@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from app.schemas import IdeaGenerateRequest, IdeaProposal, UserProfile
 from app.services.auth import get_current_user
-from app.services.billing import require_feature
 from app.services.idea_generator import generate_ideas
 from app.services.repo_store import get_repository_by_full_name
 from app.services.security import external_api_limiter, get_client_ip
@@ -19,8 +18,6 @@ async def create_ideas(
         f"ideas:{get_client_ip(request)}",
         "Too many idea generation requests. Please wait before retrying.",
     )
-    if req.use_ollama:
-        require_feature("ollama_enrichment", "Ollama AI enrichment")
     repos = []
     seen_ids: set[int] = set()
     for full_name in req.repo_full_names:

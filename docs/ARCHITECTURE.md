@@ -9,12 +9,11 @@ one local database holds one owner account, one license, and all user data.
 ```mermaid
 flowchart LR
     UI["React + TypeScript SPA (Vite :5173)"] -->|"/api/* + session cookie + CSRF"| API["FastAPI Backend (:8000)"]
-    API --> Routers["Routers: auth, dashboard, trending, repositories, intelligence, trends, ideas, collections, digests, billing, settings"]
-    Routers --> Services["Services: auth, security, billing, repo_store, github_client, viral_score, discovery, intelligence, trend_detector, idea_generator, digest_generator, scheduler"]
+    API --> Routers["Routers: auth, dashboard, trending, repositories, intelligence, trends, ideas, collections, digests, settings"]
+    Routers --> Services["Services: auth, security, repo_store, github_client, viral_score, discovery, intelligence, trend_detector, idea_generator, digest_generator, scheduler"]
     Services --> DB[("SQLite (WAL)")]
     Services -.->|"HTTPS read-only (TTL cached)"| GH["GitHub REST API / GitLab / Codeberg / Gitea / Bitbucket"]
     Services -.->|"Optional local LLM"| OL["Ollama (:11434)"]
-    Services -.->|"Signed webhooks + optional provider API"| PAY["Stripe / Lemon Squeezy"]
 ```
 
 ## Storage Schema (SQLite)
@@ -35,8 +34,7 @@ databases in place with a pre-migration backup, and roll back atomically on fail
 | `users` | Local owner account (single-row by design; admins may add rows only via DB, no public signup). |
 | `sessions` | HMAC-SHA256 hashes of opaque `srs_…` session tokens, expiry, revocation timestamp. |
 | `app_meta` | Persistent generated auth pepper (`auth_secret`), scheduler lease keys. |
-| `license_state` | Single-row local Free/Pro license (`plan`, `status`, provider identifiers, period dates, `last_event_at`). |
-| `billing_events` | Webhook ledger: unique `(provider, event_id)`, `processing/processed/failed/ignored`, attempts, last error. |
+| `license_state`, `billing_events` | Left by the removed billing feature: nothing reads them, and existing rows are not deleted. |
 
 ## Migrations
 
@@ -60,29 +58,13 @@ databases in place with a pre-migration backup, and roll back atomically on fail
 - DB-backed lockout after `MAX_FAILED_LOGINS`; changing the password revokes all other sessions.
 - Before routing, every request must target a known `Host` (loopback, an IP address, `ALLOWED_HOSTS`,
   or the hosts of `CORS_ORIGINS` / `PUBLIC_APP_URL`), and every mutation with a foreign
-  `Origin`/`Referer` is refused, in both authentication modes. Webhooks and `/api/health` are exempt.
+  `Origin`/`Referer` is refused, in both authentication modes. `/api/health` is exempt.
 - The SPA shows the setup/login screen instead of the pages until a session exists, and returns to it
   when any protected endpoint answers `401`. An upstream GitHub `401` is reported as `502`, so a bad
   `GITHUB_TOKEN` is never mistaken for an expired session.
 - `TRUSTED_PROXIES` controls whether `X-Real-IP`/`X-Forwarded-For` are honoured for rate limits.
 - Sliding-window rate limiters guard login/setup, sync, external search/discovery, digests, and ideas.
 - Secrets live only in environment/`backend/.env`; `SettingsStatus` never exposes them.
-
-## Billing & Licensing
-
-- Plans are `free` and `pro` only. Feature flags and limits are truthful to what the code enforces.
-- `ENFORCE_PLANS=false` (default local install) unlocks everything. With `ENFORCE_PLANS=true`, the
-  local license gates Pro features/limits.
-- License state changes only through signed, verified provider webhooks (Stripe or Lemon Squeezy);
-  there is no in-app simulation endpoint.
-- Webhook handling is transactional: claim event (`processing`) → apply state + mark `processed` →
-  commit, or mark `failed` and return 500 for provider retry. Duplicate events are idempotent;
-  strictly older events are ignored via `last_event_at`; full refunds revoke entitlement. An event
-  still being processed answers `409`, so the provider retries instead of dropping it.
-- Events about another product, customer or subscription of the same provider account never change
-  the license. Stripe payloads are read in both the pre- and post-`2025-03-31` shapes.
-- Checkout and portal sessions are created server-side via provider REST APIs (or static configured
-  links). Missing/unsafe provider responses fail closed.
 
 ## Viral Score (0–100)
 
@@ -116,6 +98,6 @@ on the same scale: two syncs a few minutes apart never read as "no growth".
 
 - **Backup/restore (local CLI only):** `python scripts/backup_db.py`, `python scripts/restore_db.py <backup-file> --confirm`.
 - **Data export (HTTP):** admin-only `GET /api/settings/export` (JSON; excludes users, sessions,
-  `app_meta`, license, billing events).
+  `app_meta` and the unused billing tables).
 - **Docker:** loopback-only published port, non-root, read-only root filesystems, `cap_drop: ALL`,
   `no-new-privileges`, explicit internal network and trusted proxy CIDR.

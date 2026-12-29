@@ -37,7 +37,7 @@ body:
         - Idea Generator
         - Collections / Exports
         - Digests / Scheduler
-        - Auth / Billing (optional SaaS)
+        - Authentication
         - Settings / Offline Mode
         - Windows launch scripts
     validations:
