@@ -13,7 +13,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Local-First](https://img.shields.io/badge/Mode-Local--First%20%7C%20Offline-22C55E)](docs/ARCHITECTURE.md)
 
-<img src="docs/screenshots/dashboard.png" alt="REPORADAR dashboard: tracked repositories, top languages, stars versus forks and emerging trends" width="900">
+<img src="docs/screenshots/demo.gif" alt="REPORADAR demo: dashboard, Trending Radar, a repository report with its Viral Score breakdown, and Trend Detector" width="900">
 
 </div>
 
@@ -76,6 +76,10 @@ The interface is served on **http://127.0.0.1:8080**, on loopback only, with SQL
 > **Tip:** without a token, GitHub allows 60 requests per hour. A `GITHUB_TOKEN` in your `.env` raises that to 5,000.
 
 ## Screenshots
+
+**Dashboard** — tracked repositories, languages and emerging trends at a glance.
+
+<img src="docs/screenshots/dashboard.png" alt="REPORADAR dashboard: tracked repositories, top languages, stars versus forks and emerging trends" width="900">
 
 **Trending Radar** — the repositories you track, with their score, plus search across other platforms.
 
@@ -168,6 +172,8 @@ npm run build
 Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). To report a vulnerability, follow [SECURITY.md](SECURITY.md).
 
 ## Roadmap
+
+Want to help? Start with a [good first issue](https://github.com/kandjourac1-arch/reporadar/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 - [ ] `@testing-library/react` component render tests for pages and `ErrorBoundary`
 - [ ] Custom user-defined Trend Detector keyword rules

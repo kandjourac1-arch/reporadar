@@ -30,7 +30,7 @@ def _split_list(value: object) -> list[str]:
 
 class Settings(BaseSettings):
     app_name: str = "REPORADAR"
-    app_version: str = "0.1.2"
+    app_version: str = "0.2.0"
     database_path: str = str(BACKEND_DIR / "reporadar.db")
     github_token: str | None = None
     github_api_base: str = "https://api.github.com"

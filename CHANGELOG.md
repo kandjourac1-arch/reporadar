@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] — Local single-user hardening
+## [0.2.0] - 2026-12-29 — Local single-user hardening
 
 ### Removed
 - Billing: the Free/Pro license, the Stripe and Lemon Squeezy webhooks, checkout and portal, the `/api/billing` routes, the "Plans & License" page and every plan limit. A single-owner local app has nobody to bill. Everything that `ENFORCE_PLANS=false` (the default) unlocked stays available to everyone.
