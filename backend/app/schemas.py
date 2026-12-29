@@ -6,7 +6,7 @@ class ViralScoreBreakdown(BaseModel):
     fork_progression: float = Field(..., description="0-20 points")
     dev_activity: float = Field(..., description="0-20 points")
     community_signals: float = Field(..., description="0-15 points")
-    consistency: float = Field(..., description="0-10 points")
+    relative_growth: float = Field(..., description="0-10 points")
 
 
 class ViralScoreResult(BaseModel):

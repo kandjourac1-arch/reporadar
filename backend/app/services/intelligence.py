@@ -10,7 +10,7 @@ from app.config import settings
 from app.db import get_db
 from app.schemas import IntelligenceReport, RepositorySummary, SavedAnalysisSummary
 from app.services.github_client import GitHubAPIError, GitHubClient
-from app.services.repo_store import utc_now_iso
+from app.services.repo_store import get_repository_by_id, utc_now_iso
 from app.services.security import validate_service_url
 
 
@@ -321,12 +321,17 @@ def get_cached_analysis(repo_id: int) -> IntelligenceReport | None:
         row = conn.execute(
             "SELECT report_json FROM repo_analyses WHERE repo_id = ?", (repo_id,)
         ).fetchone()
-        if not row:
-            return None
-        try:
-            return IntelligenceReport.model_validate_json(row["report_json"])
-        except Exception:
-            return None
+    current = get_repository_by_id(repo_id) if row else None
+    if not current or not current.viral_score:
+        return None
+    try:
+        payload = json.loads(row["report_json"])
+        # The score is derived data: show it as computed today, so that a report saved under an
+        # earlier formula stays readable and agrees with the rest of the application.
+        payload["repo"]["viral_score"] = current.viral_score.model_dump()
+        return IntelligenceReport.model_validate(payload)
+    except Exception:
+        return None
 
 
 def list_cached_analyses(limit: int = 30) -> list[SavedAnalysisSummary]:

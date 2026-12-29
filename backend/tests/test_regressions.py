@@ -576,6 +576,49 @@ def test_english_html_digest_has_no_french_label(client):
     assert "moy." not in html
 
 
+def test_analysis_saved_with_an_earlier_score_formula_stays_readable(client):
+    """Renaming a score component must not make saved reports disappear."""
+    upsert_repository(_raw(1, "acme/agent"))
+    old_score = {
+        "total_score": 99.0,
+        "is_provisional": False,
+        "snapshot_count": 5,
+        "breakdown": {
+            "star_growth": 35,
+            "fork_progression": 20,
+            "dev_activity": 20,
+            "community_signals": 15,
+            "consistency": 9,
+        },
+        "explanations": {"consistency": "Tracked consistently across 5 snapshots."},
+    }
+    saved = {
+        "repo": {**get_repository_by_id(1).model_dump(), "viral_score": old_score},
+        "analyzed_at": _ago(days=30),
+        "languages": {},
+        "main_files": [],
+        "dependencies": [],
+        "readme_excerpt": "",
+        "signals": {},
+        "warnings": [],
+        "sections": {"1_presentation": "Saved earlier."},
+        "used_ollama": False,
+    }
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO repo_analyses (repo_id, report_json, analyzed_at) VALUES (1, ?, ?)",
+            (json.dumps(saved), saved["analyzed_at"]),
+        )
+
+    report = client.get("/api/intelligence/acme/agent")
+
+    assert report.status_code == 200
+    assert report.json()["sections"]["1_presentation"] == "Saved earlier."
+    score = report.json()["repo"]["viral_score"]
+    assert score == get_repository_by_id(1).viral_score.model_dump()
+    assert "relative_growth" in score["breakdown"]
+
+
 def test_model_strings_become_lists_of_items_not_characters():
     assert _text_list("- Fast\n- Offline", 6) == ["Fast", "Offline"]
     assert _text_list(["a", "", 3], 6) == ["a", "3"]

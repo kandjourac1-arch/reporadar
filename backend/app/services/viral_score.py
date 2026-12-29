@@ -7,6 +7,17 @@ from app.schemas import ViralScoreBreakdown, ViralScoreResult
 # read as "no growth" and sink a project that is actually taking off.
 MIN_GROWTH_WINDOW_DAYS = 1.0
 
+# Relative growth is measured against at least this many stars: a handful of stars on a tiny
+# repository is not a surge.
+MIN_RELATIVE_BASE_STARS = 500
+
+# Points per natural log of the daily rate. A component only reaches its maximum for extreme
+# velocity (about 6,300 stars, 785 forks or 147 % of its size per day), so that fast-rising
+# repositories can still be told apart.
+STAR_RATE_FACTOR = 4.0
+FORK_RATE_FACTOR = 3.0
+RELATIVE_RATE_FACTOR = 2.0
+
 
 def _parse_iso(dt_str: str | None) -> datetime | None:
     if not dt_str:
@@ -24,7 +35,6 @@ def compute_viral_score(
     stars: int,
     forks: int,
     open_issues: int,
-    watchers: int,
     created_at: str | None,
     pushed_at: str | None,
     snapshots: list[dict],
@@ -37,8 +47,12 @@ def compute_viral_score(
       - Star growth: 35% (stars per day)
       - Fork progression: 20% (forks per day)
       - Dev activity: 20%
-      - Community signals: 15%
-      - Consistency: 10%
+      - Community signals (open issues and pull requests): 15%
+      - Growth relative to the repository's size: 10%
+
+    GitHub's `watchers_count` is a copy of the star count, so it is deliberately not an input.
+    Nothing depends on how many snapshots exist beyond the two needed to measure growth: syncing
+    more often must not change a repository's score by itself.
 
     `snapshots` may contain only the oldest and newest snapshots when
     `snapshot_count` supplies the total number of recorded snapshots. This keeps
@@ -54,7 +68,6 @@ def compute_viral_score(
     stars = max(0, int(stars))
     forks = max(0, int(forks))
     open_issues = max(0, int(open_issues))
-    watchers = max(0, int(watchers))
 
     # Sort newest first defensively regardless of caller order
     ordered = sorted(
@@ -87,17 +100,19 @@ def compute_viral_score(
         base_stars = max(1, oldest_stars)
         rel_growth = star_delta / base_stars
         stars_per_day = star_delta / window_days
+        size_stars = oldest_stars
         star_exp = (
             f"+{star_delta:,} stars over {window_days:.1f} days, ~{stars_per_day:.1f}/day "
             f"({rel_growth * 100:.1f}% measured growth, {snapshot_count} snapshots)."
         )
     else:
         stars_per_day = stars / age_days
+        size_stars = stars
         star_exp = (
             f"Provisional: ~{stars_per_day:.1f} stars/day since creation "
             "(needs snapshots at least 24 h apart to measure real growth)."
         )
-    star_score = min(35.0, math.log1p(stars_per_day) * 7.5)
+    star_score = min(35.0, math.log1p(stars_per_day) * STAR_RATE_FACTOR)
 
     # 2. Fork progression (20 pts)
     if has_growth_samples:
@@ -115,7 +130,7 @@ def compute_viral_score(
         fork_exp = (
             f"Provisional: ~{forks_per_day:.1f} forks/day since creation ({forks:,} total forks)."
         )
-    fork_score = min(20.0, math.log1p(forks_per_day) * 5.0)
+    fork_score = min(20.0, math.log1p(forks_per_day) * FORK_RATE_FACTOR)
 
     # 3. Dev activity (20 pts)
     pushed_dt = _parse_iso(pushed_at)
@@ -136,31 +151,29 @@ def compute_viral_score(
         dev_score = 5.0
         dev_exp = "Push timestamp unavailable."
 
-    # 4. Community signals (15 pts)
-    community_raw = math.log1p(open_issues) * 2.0 + math.log1p(watchers) * 1.5
-    community_score = min(15.0, community_raw)
-    community_exp = f"{open_issues:,} open issues and {watchers:,} watchers."
+    # 4. Community signals (15 pts). GitHub counts pull requests among open issues.
+    community_score = min(15.0, math.log1p(open_issues) * 2.5)
+    community_exp = f"{open_issues:,} open issues and pull requests."
 
-    # 5. Consistency (10 pts)
-    if is_provisional:
-        consistency_score = 3.0
-        consistency_exp = "Provisional: less than 24 h of tracking history."
-    elif snapshot_count >= 5:
-        consistency_score = 10.0
-        consistency_exp = f"Tracked consistently across {snapshot_count} snapshots."
-    elif snapshot_count >= 3:
-        consistency_score = 8.5
-        consistency_exp = f"Tracked across {snapshot_count} snapshots."
-    else:
-        consistency_score = 6.5
-        consistency_exp = "2 snapshots recorded; tracking consistency building."
+    # 5. Relative growth (10 pts): a rising project must not be hidden behind giants that gain
+    # more stars in absolute terms.
+    daily_percent = stars_per_day / max(MIN_RELATIVE_BASE_STARS, size_stars) * 100
+    relative_score = min(10.0, math.log1p(daily_percent) * RELATIVE_RATE_FACTOR)
+    relative_exp = f"{daily_percent:.2f}% of its size in new stars per day"
+    if size_stars < MIN_RELATIVE_BASE_STARS:
+        relative_exp += f" (size counted as {MIN_RELATIVE_BASE_STARS} stars)"
+    relative_exp = (
+        f"Provisional: {relative_exp}, averaged since creation."
+        if is_provisional
+        else f"{relative_exp}."
+    )
 
     b_star = round(star_score, 1)
     b_fork = round(fork_score, 1)
     b_dev = round(dev_score, 1)
     b_comm = round(community_score, 1)
-    b_cons = round(consistency_score, 1)
-    total = round(min(100.0, b_star + b_fork + b_dev + b_comm + b_cons), 1)
+    b_rel = round(relative_score, 1)
+    total = round(min(100.0, b_star + b_fork + b_dev + b_comm + b_rel), 1)
 
     return ViralScoreResult(
         total_score=total,
@@ -171,13 +184,13 @@ def compute_viral_score(
             fork_progression=b_fork,
             dev_activity=b_dev,
             community_signals=b_comm,
-            consistency=b_cons,
+            relative_growth=b_rel,
         ),
         explanations={
             "star_growth": star_exp,
             "fork_progression": fork_exp,
             "dev_activity": dev_exp,
             "community_signals": community_exp,
-            "consistency": consistency_exp,
+            "relative_growth": relative_exp,
         },
     )

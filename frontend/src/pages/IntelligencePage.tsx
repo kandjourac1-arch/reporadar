@@ -6,7 +6,6 @@ import {
   Clock3,
   Download,
   ExternalLink,
-  Eye,
   FolderTree,
   GitCommitHorizontal,
   GitFork,
@@ -434,13 +433,6 @@ export function IntelligencePage({ initialRepo }: Props) {
                         {report.repo.open_issues.toLocaleString()}
                       </strong>{" "}
                       open issues
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Eye className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.8} />
-                      <strong className="font-semibold tabular-nums text-ink">
-                        {report.repo.watchers.toLocaleString()}
-                      </strong>{" "}
-                      watchers
                     </span>
                     {report.recent_commits_count !== null && (
                       <span className="inline-flex items-center gap-1.5">

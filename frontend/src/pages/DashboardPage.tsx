@@ -395,7 +395,7 @@ export function DashboardPage({ onInspectRepo, onSyncComplete, onViewTrending }:
           <section className="space-y-4">
             <SectionHeading
               title="Top Projects by Viral Score"
-              subtitle="Momentum leaders, scored across growth, activity, and consistency."
+              subtitle="Momentum leaders, scored across growth, activity, and community signals."
               action={
                 <>
                   <span className="chip px-2.5 py-1 tabular-nums">

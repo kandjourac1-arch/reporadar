@@ -3,7 +3,7 @@ export interface ViralScoreBreakdown {
   fork_progression: number;
   dev_activity: number;
   community_signals: number;
-  consistency: number;
+  relative_growth: number;
 }
 
 export interface ViralScoreResult {

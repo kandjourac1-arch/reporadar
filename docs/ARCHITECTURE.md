@@ -90,11 +90,14 @@ Measures observable momentum only — **not** code quality:
 
 | Signal | Weight | Method |
 |---|---|---|
-| Star growth | 35% | Stars per day, `min(35, 7.5 × ln(1 + rate))` |
-| Fork progression | 20% | Forks per day, `min(20, 5 × ln(1 + rate))` |
+| Star growth | 35% | Stars per day, `min(35, 4 × ln(1 + rate))` |
+| Fork progression | 20% | Forks per day, `min(20, 3 × ln(1 + rate))` |
 | Dev activity | 20% | Recency of `pushed_at` |
-| Community signals | 15% | Log-scaled `open_issues` and `watchers` |
-| Consistency | 10% | Number of snapshots recorded (3 points while provisional) |
+| Community signals | 15% | Open issues and pull requests, `min(15, 2.5 × ln(1 + count))` |
+| Growth for its size | 10% | New stars per day as a percentage of the repository's stars (at least 500), `min(10, 2 × ln(1 + percent))` |
+
+GitHub's `watchers_count` is a copy of the star count, so it is not an input. The number of syncs
+beyond the two needed to measure growth does not enter the score either.
 
 Rates are measured between the oldest and newest snapshots once they are at least 24 h apart.
 Before that the score is flagged *provisional* and uses the average since the repository was created,

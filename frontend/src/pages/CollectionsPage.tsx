@@ -90,9 +90,9 @@ function CollectionViralCompare({ items }: { items: CollectionView["items"] }) {
       [rightKey]: right.viral_score?.breakdown.community_signals ?? 0,
     },
     {
-      metric: "Consistency",
-      [leftKey]: left.viral_score?.breakdown.consistency ?? 0,
-      [rightKey]: right.viral_score?.breakdown.consistency ?? 0,
+      metric: "For its size",
+      [leftKey]: left.viral_score?.breakdown.relative_growth ?? 0,
+      [rightKey]: right.viral_score?.breakdown.relative_growth ?? 0,
     },
   ];
 

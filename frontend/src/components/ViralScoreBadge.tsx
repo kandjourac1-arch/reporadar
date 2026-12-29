@@ -104,7 +104,7 @@ const MAX_POINTS: Record<
   fork_progression: { label: "Fork progression", max: 20, barClass: "bg-teal" },
   dev_activity: { label: "Developer activity", max: 20, barClass: "bg-violet" },
   community_signals: { label: "Community signals", max: 15, barClass: "bg-success" },
-  consistency: { label: "Consistency", max: 10, barClass: "bg-warn" },
+  relative_growth: { label: "Growth for its size", max: 10, barClass: "bg-warn" },
 };
 
 /** Detailed score breakdown with a large headline figure and rounded meters. */

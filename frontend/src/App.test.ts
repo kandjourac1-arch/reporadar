@@ -31,7 +31,7 @@ describe("REPORADAR frontend types & utilities", () => {
         fork_progression: 15,
         dev_activity: 16,
         community_signals: 11.5,
-        consistency: 8,
+        relative_growth: 8,
       },
       explanations: {
         star_growth: "+200 stars",
