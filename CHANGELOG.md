@@ -20,6 +20,7 @@
 
 - Viral Score: growth is measured only between snapshots at least 24 h apart, and provisional and measured scores share one per-day scale. A second sync a few minutes after the first no longer sinks every score.
 - Viral Score formula (scores are not comparable with earlier versions): stars were counted twice, because GitHub's `watchers_count` is a copy of the star count, so community signals now use open issues and pull requests only. "Consistency", which rewarded syncing more often, is replaced by growth relative to the repository's size (`breakdown.consistency` is now `breakdown.relative_growth` in the API). Saved analysis reports show the current score. Star and fork curves are also less steep: among freshly trending repositories, the 35-point star component was at its maximum for every one of them.
+- Idea Generator without Ollama: briefs are now templates filled from each repository's description, language, topics, license and saved intelligence report, and are labelled as templates. Before, unrelated selections got the same features and roadmaps, one name could read "Creative&Workbench", and `difficulty` was invented (it is now empty). With Ollama, long answers are no longer cut at 4,000 characters (which made them unreadable), and the interface says when templates are shown instead.
 - The interface opens on the setup/login screen when a session is required, shows the real state and version of the local server, and explains the return from checkout.
 - `CHECKOUT_URL_PRO` takes precedence over the generated Lemon Squeezy link.
 

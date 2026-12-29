@@ -64,6 +64,7 @@ export function IdeaGeneratorPage() {
   const [manualInput, setManualInput] = useState("");
   const [useOllama, setUseOllama] = useState(false);
   const [ideas, setIdeas] = useState<IdeaProposal[]>([]);
+  const [ollamaMissed, setOllamaMissed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,7 +91,9 @@ export function IdeaGeneratorPage() {
     setLoading(true);
     setError(null);
     try {
-      setIdeas(await api.generateIdeas(names, useOllama));
+      const result = await api.generateIdeas(names, useOllama);
+      setIdeas(result);
+      setOllamaMissed(useOllama && result.some((idea) => !idea.used_ollama));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to generate ideas");
     } finally {
@@ -98,10 +101,13 @@ export function IdeaGeneratorPage() {
     }
   };
 
+  const fromModel = ideas.some((idea) => idea.used_ollama);
+
   const exportMarkdown = () => {
     const lines = ["# REPORADAR Generated Ideas", ""];
     for (const idea of ideas) {
-      lines.push(`## ${idea.name} (${idea.difficulty})`);
+      lines.push(`## ${idea.name}${idea.difficulty ? ` (${idea.difficulty})` : ""}`);
+      if (!idea.used_ollama) lines.push("_Template filled from repository data: check it before building._", "");
       lines.push(idea.description, "");
       lines.push(`- **Problem**: ${idea.problem_solved}`);
       lines.push(`- **Audience**: ${idea.target_audience}`);
@@ -129,7 +135,7 @@ export function IdeaGeneratorPage() {
         index="05"
         section="Research"
         title="Idea Generator"
-        description="Turn combinations of tracked repositories into original, buildable software concepts — complete with audience, architecture, MVP, and roadmap."
+        description="Draft project briefs from the repositories you track. A local Ollama model proposes ideas; without it, you get templates filled from each repository's data."
         actions={
           ideas.length > 0 ? (
             <>
@@ -167,8 +173,8 @@ export function IdeaGeneratorPage() {
                 Combine projects into a new concept
               </h2>
               <p className="mt-1.5 max-w-2xl text-[12.5px] leading-relaxed text-ink-secondary">
-                Pick up to ten tracked repositories. Reporadar looks for complementary strengths
-                and synthesizes an original product direction.
+                Pick up to ten tracked repositories. Templates use their descriptions, topics,
+                languages, licenses and saved intelligence reports, and pair them in the order selected.
               </p>
             </div>
           </div>
@@ -252,7 +258,7 @@ export function IdeaGeneratorPage() {
                 checked={useOllama}
                 onChange={setUseOllama}
                 label="Local Ollama synthesis"
-                description="Uses your local model for richer prose. Deterministic synthesis works offline."
+                description="Your local model proposes the ideas. Without it you get templates, which work offline."
               />
             </div>
 
@@ -275,6 +281,13 @@ export function IdeaGeneratorPage() {
 
       {error && <ErrorBanner message={error} />}
 
+      {ollamaMissed && !loading && !error && (
+        <p role="status" className="panel p-4 text-[12.5px] leading-relaxed text-warn">
+          Ollama did not return usable ideas, so these are templates. Check that it is running and that
+          the configured model is installed.
+        </p>
+      )}
+
       {loading ? (
         <IdeasSkeleton />
       ) : ideas.length === 0 ? (
@@ -282,18 +295,22 @@ export function IdeaGeneratorPage() {
           icon={Lightbulb}
           tone="violet"
           title="No ideas on the canvas yet"
-          description="Select a few repositories above and generate. Each concept arrives with a clear problem, target audience, differentiation, architecture, MVP scope, feature set, and a step-by-step roadmap."
+          description="Select a few repositories above and generate. Each brief lists an audience, features, an MVP and a roadmap. Without Ollama it is a template to check, not a validated idea."
         />
       ) : (
         <section className="space-y-4">
           <SectionHeading
-            title="Generated concepts"
-            subtitle="Fresh directions synthesized from your selected repositories."
+            title={fromModel ? "Generated ideas" : "Project templates"}
+            subtitle={
+              fromModel
+                ? "Proposed by your local model from the selected repositories."
+                : "Filled from the selected repositories' data. Check them before building."
+            }
             action={<span className="chip px-2.5 py-1 tabular-nums">{ideas.length} idea{ideas.length === 1 ? "" : "s"}</span>}
           />
           <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-2">
             {ideas.map((idea, ideaIndex) => (
-              <article key={idea.name} className="panel panel-hover flex flex-col gap-5 p-5 sm:p-6">
+              <article key={`${ideaIndex}-${idea.name}`} className="panel panel-hover flex flex-col gap-5 p-5 sm:p-6">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-start gap-3.5">
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[14px] bg-gradient-to-br from-violet to-accent text-[17px] font-semibold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.3)]">
@@ -304,14 +321,16 @@ export function IdeaGeneratorPage() {
                         {idea.name}
                       </h2>
                       <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">
-                        {idea.used_ollama ? "Ollama synthesis" : "Deterministic synthesis"} ·{" "}
+                        {idea.used_ollama ? "Ollama idea" : "Template"} ·{" "}
                         <span className="font-mono">{idea.source_repos.join(", ")}</span>
                       </p>
                     </div>
                   </div>
-                  <span className={`${difficultyTone(idea.difficulty)} shrink-0 px-2.5 py-1`}>
-                    {idea.difficulty}
-                  </span>
+                  {idea.difficulty && (
+                    <span className={`${difficultyTone(idea.difficulty)} shrink-0 px-2.5 py-1`}>
+                      {idea.difficulty}
+                    </span>
+                  )}
                 </div>
 
                 <p className="text-[13.5px] leading-relaxed text-ink-secondary">{idea.description}</p>

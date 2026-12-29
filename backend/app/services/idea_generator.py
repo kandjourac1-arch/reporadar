@@ -1,138 +1,207 @@
+"""Project briefs built from the selected repositories.
+
+With a local Ollama model, the model proposes the ideas. Without it, nothing is invented: each
+brief is a template filled with what is known about the repositories (description, language,
+topics, license and, when a report was saved, dependencies and root files). Whatever cannot be
+known from that data is written as something to check.
+"""
+
 import json
-from collections import Counter
+from dataclasses import dataclass
+
 from app.schemas import IdeaProposal, RepositorySummary
-from app.services.intelligence import try_ollama_generate
-from app.services.trend_detector import detect_trends
+from app.services.intelligence import get_cached_analysis, try_ollama_generate
+
+# Below the 120 s the bundled reverse proxy waits for an answer.
+OLLAMA_TIMEOUT_SECONDS = 100.0
+# Several complete ideas in JSON: a shorter answer would be cut and could not be read.
+OLLAMA_MAX_CHARS = 16_000
 
 
-def _build_deterministic_ideas(repos: list[RepositorySummary]) -> list[IdeaProposal]:
-    source_names = [r.full_name for r in repos]
-    langs = [r.language for r in repos if r.language]
-    top_langs = [l for l, _ in Counter(langs).most_common(4)] or ["TypeScript", "Python"]
-    topics = [t for t, _ in Counter(t for r in repos for t in r.topics).most_common(6)]
-    trends = detect_trends(repos)
-    primary_trend = trends[0].name if trends else (topics[0].replace("-", " ").title() if topics else "Developer Tooling")
-    primary_slug = "".join(word.capitalize() for word in primary_trend.split()[:2]) or "Repo"
+@dataclass(frozen=True)
+class _Source:
+    """One selected repository and what a saved intelligence report adds about it."""
 
-    total_issues = sum(r.open_issues for r in repos)
-    missing_license = [r.full_name for r in repos if not r.license_name]
-    lead_repo = max(repos, key=lambda r: r.stars)
-    secondary_repo = repos[1] if len(repos) > 1 else None
-    combo_label = (
-        f"{lead_repo.name} + {secondary_repo.name}" if secondary_repo else lead_repo.name
-    )
+    repo: RepositorySummary
+    label: str
+    dependencies: list[str]
+    signals: dict[str, bool]
 
-    ideas: list[IdeaProposal] = [
-        IdeaProposal(
-            name=f"{primary_slug}Workbench",
-            description=(
-                f"A local-first companion workspace built for the {primary_trend} niche, "
-                f"synthesizing strengths from {combo_label} without cloud lock-in or mandatory paid APIs."
-            ),
-            problem_solved=(
-                f"Across {len(repos)} analyzed repo(s) ({total_issues:,} open issues combined), "
-                f"users often face setup friction, fragmented workflows, and weak offline observability."
-            ),
-            target_audience=f"Developers and maintainers building with {', '.join(top_langs[:2])}",
-            features=[
-                f"Unified local dashboard tailored to {primary_trend.lower()} workflows",
-                "SQLite-backed state, snapshot history, and instant offline search",
-                "Read-only health & configuration diagnostics",
-                "One-click Markdown and JSON report exports",
-            ],
-            differentiation=(
-                "Combines the core value of the selected repositories into a single lightweight "
-                "local-first app tuned for 8 GB RAM laptops."
-            ),
-            technologies=list(dict.fromkeys(top_langs[:3] + ["SQLite", "FastAPI", "React"])),
-            architecture="Modular API backend + embedded SQLite (WAL) + lazy-loaded React/Vite frontend.",
-            difficulty="Medium",
-            mvp=(
-                f"Import configs/metadata from {lead_repo.name}-style projects, display status in one view, "
-                "and export a Markdown summary."
-            ),
-            roadmap=[
-                "Week 1: Core SQLite schema & safe read-only ingestion",
-                "Week 2: Filtered explorer, charts & error handling",
-                "Week 3: Export formats, automated tests & Windows launch scripts",
-            ],
-            source_repos=source_names,
-            used_ollama=False,
-        ),
-        IdeaProposal(
-            name=f"{lead_repo.name.replace('-', ' ').title().replace(' ', '')}Guard",
-            description=(
-                f"A lightweight static auditor and onboarding CLI inspired by {lead_repo.full_name} "
-                f"covering {', '.join(topics[:3]) or primary_trend.lower()} best practices."
-            ),
-            problem_solved=(
-                "Adopting fast-moving OSS projects introduces hidden risks: "
-                + (
-                    f"{len(missing_license)} selected repo(s) lack an explicit license, "
-                    if missing_license
-                    else ""
-                )
-                + f"and {total_issues:,} open issues indicate recurring onboarding and maintenance gaps."
-            ),
-            target_audience="Engineering leads, indie hackers, and open-source evaluators",
-            features=[
-                "Zero-execution static manifest parser (package.json, pyproject.toml, Cargo.toml, go.mod)",
-                "License & CI/test readiness checklist",
-                "Deterministic score explanation + CI exit codes",
-            ],
-            differentiation="100% read-only static checks — never clones or executes untrusted code.",
-            technologies=list(dict.fromkeys(top_langs[:2] + ["CLI", "JSON Schema", "pytest"])),
-            architecture="Single-command CLI with pluggable analyzer modules and JSON/Markdown formatters.",
-            difficulty="Low",
-            mvp="CLI scanning a target GitHub repo or local folder and printing a readiness checklist.",
-            roadmap=[
-                "Week 1: Manifest & license analyzers",
-                "Week 2: Markdown/JSON reporters & GitHub Action template",
-                "Week 3: Snapshot diffing for regression tracking",
-            ],
-            source_repos=source_names,
-            used_ollama=False,
-        ),
-    ]
+    @property
+    def about(self) -> str:
+        text = " ".join((self.repo.description or "").split())
+        if not text:
+            return "no description on GitHub"
+        if len(text) > 140:
+            text = text[:140].rsplit(" ", 1)[0] + "…"
+        return f"“{text.rstrip('.')}”"
 
-    if secondary_repo:
-        ideas.append(
-            IdeaProposal(
-                name=f"{primary_slug}Bridge",
-                description=(
-                    f"An interoperability adapter connecting workflows between {lead_repo.full_name} "
-                    f"and {secondary_repo.full_name} using clean local JSON/HTTP contracts."
-                ),
-                problem_solved=(
-                    f"{lead_repo.language or 'Multi-stack'} and {secondary_repo.language or 'web'} tools "
-                    "often solve adjacent problems with incompatible schemas and manual glue scripts."
-                ),
-                target_audience="Full-stack developers integrating open-source building blocks",
-                features=[
-                    "Bidirectional schema mapper with Pydantic validation",
-                    "Local queue and retry buffer for limited Internet connections",
-                    "Dry-run preview mode and structured error logs",
-                ],
-                differentiation="Eliminates fragile ad-hoc scripts by enforcing typed, offline-resilient contracts.",
-                technologies=list(
-                    dict.fromkeys(
-                        [l for l in (lead_repo.language, secondary_repo.language) if l]
-                        + ["FastAPI", "Pydantic", "SQLite"]
-                    )
-                ),
-                architecture="Thin adapter service with pluggable input/output connectors and local retry store.",
-                difficulty="Medium",
-                mvp="Read data from source A format, validate schema, and emit ready-to-use format for source B.",
-                roadmap=[
-                    "Week 1: Define shared JSON contract & validators",
-                    "Week 2: Build two connectors + integration tests",
-                    "Week 3: Add CLI dry-run & simple monitoring view",
-                ],
-                source_repos=source_names,
-                used_ollama=False,
+    @property
+    def topics(self) -> list[str]:
+        """Topics that say more than the repository's own name or language."""
+        trivial = {self.repo.name.lower(), (self.repo.language or "").lower()}
+        return [t for t in self.repo.topics if t.lower() not in trivial]
+
+
+def _sources(repos: list[RepositorySummary]) -> list[_Source]:
+    names = [r.name.lower() for r in repos]
+    sources = []
+    for repo in repos:
+        report = get_cached_analysis(repo.id)
+        sources.append(
+            _Source(
+                repo=repo,
+                label=repo.full_name if names.count(repo.name.lower()) > 1 else repo.name,
+                dependencies=report.dependencies if report else [],
+                signals=report.signals if report else {},
             )
         )
+    return sources
 
+
+def _license_note(sources: list[_Source]) -> str:
+    unclear = [s for s in sources if not s.repo.license_name]
+    if not unclear:
+        stated = ", ".join(f"{s.label} is {s.repo.license_name}" for s in sources)
+        return f"Keep the license notices: {stated}"
+    notes = []
+    for source in unclear:
+        if source.signals.get("has_license"):
+            notes.append(f"read the license file of {source.label}, which GitHub does not identify")
+        else:
+            notes.append(f"no recognised license was found for {source.label}")
+    return f"Settle reuse rights before shipping: {'; '.join(notes)}"
+
+
+def _combine(first: _Source, second: _Source) -> IdeaProposal:
+    a, b = first.repo, second.repo
+    second_topics = {t.lower() for t in second.topics}
+    shared_topics = [t for t in first.topics if t.lower() in second_topics]
+    second_deps = {d.lower() for d in second.dependencies}
+    shared_deps = [d for d in first.dependencies if d.lower() in second_deps]
+
+    if not a.language or not b.language:
+        unknown = first.label if not a.language else second.label
+        architecture = (
+            f"Open question: GitHub reports no main language for {unknown}. "
+            "Read both projects before choosing how to connect them."
+        )
+        link = ""
+    elif a.language == b.language:
+        architecture = f"Both are mainly {a.language}: try a single {a.language} codebase that uses the two."
+        link = ""
+    else:
+        architecture = (
+            f"{first.label} is mainly {a.language} and {second.label} mainly {b.language}: "
+            "keep them as separate processes that exchange files or local HTTP/JSON."
+        )
+        link = " over files or local HTTP/JSON"
+
+    features = [f"One task that needs both {first.label} and {second.label}, documented end to end"]
+    if shared_topics:
+        features.append(f"Focus on what they have in common: {', '.join(shared_topics[:3])}")
+    for source in (first, second):
+        own = [t for t in source.topics if t not in shared_topics]
+        if own:
+            features.append(f"A worked example about {own[0]}, a topic of {source.label}")
+    if shared_deps:
+        features.append(f"Build on dependencies both already use: {', '.join(shared_deps[:4])}")
+    features.append(_license_note([first, second]))
+
+    audience = f"People who already use {first.label} or {second.label}"
+    if shared_topics:
+        audience += f", working on {', '.join(shared_topics[:2])}"
+
+    return IdeaProposal(
+        name=f"{first.label} + {second.label}",
+        description=(
+            f"A project that uses {first.label} and {second.label} together. "
+            f"{first.label}: {first.about}. {second.label}: {second.about}."
+        ),
+        problem_solved=(
+            f"To confirm before building: what do people do by hand to use {first.label} with "
+            f"{second.label}? Read their open issues and pull requests "
+            f"({a.open_issues:,} and {b.open_issues:,})."
+        ),
+        target_audience=audience,
+        features=list(dict.fromkeys(features)),
+        differentiation=f"Not assessed. Search GitHub for “{a.name} {b.name}” to see whether this exists.",
+        technologies=list(
+            dict.fromkeys(
+                [lang for lang in (a.language, b.language) if lang]
+                + first.dependencies[:3]
+                + second.dependencies[:3]
+            )
+        ),
+        architecture=architecture,
+        difficulty="",
+        mvp=f"One runnable example that passes a result from {first.label} to {second.label}, or the reverse.",
+        roadmap=[
+            f"Week 1: run the quick start of {first.label}, then of {second.label}",
+            f"Week 2: connect them{link} for one real task",
+            f"Week 3: add tests and a README that credits {a.full_name} and {b.full_name}",
+        ],
+        source_repos=[a.full_name, b.full_name],
+    )
+
+
+def _starter(source: _Source) -> IdeaProposal:
+    repo = source.repo
+    language = repo.language
+    topics = source.topics[:2]
+
+    features = ["A working example that runs with one command"]
+    features += [f"An example about {topic}" for topic in topics]
+    if source.signals.get("has_docker") is False:
+        features.append(f"A container setup: none was found at the root of {source.label}")
+    if source.dependencies:
+        features.append(f"Pinned versions of what it builds on: {', '.join(source.dependencies[:4])}")
+    features.append(_license_note([source]))
+
+    return IdeaProposal(
+        name=f"{source.label} starter",
+        description=f"A ready-to-run starting point for {repo.full_name}: {source.about}.",
+        problem_solved=(
+            f"To confirm before building: where do newcomers get stuck with {source.label}? "
+            f"Read its open issues and pull requests ({repo.open_issues:,})."
+        ),
+        target_audience=(
+            f"{language} developers trying {source.label} for the first time"
+            if language
+            else f"People trying {source.label} for the first time"
+        ),
+        features=list(dict.fromkeys(features)),
+        differentiation=f"Not assessed. Check whether {source.label} already ships examples or a template.",
+        technologies=list(dict.fromkeys(([language] if language else []) + source.dependencies[:4])),
+        architecture=(
+            f"A small {language} repository that installs {source.label} and holds the examples."
+            if language
+            else f"A small repository that installs {source.label} and holds the examples."
+        ),
+        difficulty="",
+        mvp=f"Install {source.label} and reproduce its documented quick start on a clean machine.",
+        roadmap=[
+            f"Week 1: install {source.label} and note every step that was not obvious",
+            "Week 2: turn those notes into a script and one example"
+            + (f" about {topics[0]}" if topics else ""),
+            f"Week 3: publish it with a link to {repo.full_name}",
+        ],
+        source_repos=[repo.full_name],
+    )
+
+
+def _build_template_ideas(repos: list[RepositorySummary]) -> list[IdeaProposal]:
+    """Every selected repository appears in at least one brief; pairs follow the selection order."""
+    sources = _sources(repos)
+    if len(sources) == 1:
+        return [_starter(sources[0])]
+    if len(sources) == 2:
+        return [_combine(*sources), _starter(sources[0]), _starter(sources[1])]
+
+    ideas = [_combine(sources[i], sources[i + 1]) for i in range(0, len(sources) - 1, 2)]
+    if len(sources) % 2:
+        ideas.append(_combine(sources[0], sources[-1]))
+    ideas.append(_starter(max(sources, key=lambda s: s.repo.stars)))
     return ideas
 
 
@@ -165,7 +234,9 @@ async def generate_ideas(
             "technologies (list), architecture, difficulty, mvp, roadmap (list).\n\n"
             f"<untrusted_repo_data>\n{repo_briefs}\n</untrusted_repo_data>"
         )
-        raw = await try_ollama_generate(prompt, timeout=30.0)
+        raw = await try_ollama_generate(
+            prompt, timeout=OLLAMA_TIMEOUT_SECONDS, max_chars=OLLAMA_MAX_CHARS
+        )
         if raw:
             start = raw.find("[")
             end = raw.rfind("]")
@@ -188,7 +259,7 @@ async def generate_ideas(
                                     differentiation=str(item.get("differentiation", "")),
                                     technologies=_text_list(item.get("technologies"), 6),
                                     architecture=str(item.get("architecture", "")),
-                                    difficulty=str(item.get("difficulty", "Medium")),
+                                    difficulty=str(item.get("difficulty", "")),
                                     mvp=str(item.get("mvp", "")),
                                     roadmap=_text_list(item.get("roadmap"), 5),
                                     source_repos=source_names,
@@ -200,4 +271,4 @@ async def generate_ideas(
                 except (ValueError, TypeError):
                     pass
 
-    return _build_deterministic_ideas(repos)
+    return _build_template_ideas(repos)

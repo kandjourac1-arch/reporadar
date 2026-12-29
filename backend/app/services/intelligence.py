@@ -98,12 +98,14 @@ def _extract_readme_excerpt(readme: str, max_chars: int = 420) -> str:
     return excerpt
 
 
-async def try_ollama_generate(prompt: str, timeout: float = 25.0) -> str | None:
+async def try_ollama_generate(prompt: str, timeout: float = 25.0, max_chars: int = 4000) -> str | None:
     base_url = validate_service_url(settings.ollama_url)
     if not base_url:
         return None
+    # A model may take long to answer, but a server that is not there must be noticed quickly.
+    limits = httpx.Timeout(timeout, connect=min(3.0, timeout))
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=limits, follow_redirects=False) as client:
             resp = await client.post(
                 f"{base_url}/api/generate",
                 json={"model": settings.ollama_model, "prompt": prompt, "stream": False},
@@ -112,7 +114,7 @@ async def try_ollama_generate(prompt: str, timeout: float = 25.0) -> str | None:
                 if len(resp.content) > 512_000:
                     return None
                 text = resp.json().get("response")
-                return text.strip()[:4000] if isinstance(text, str) and text.strip() else None
+                return text.strip()[:max_chars] if isinstance(text, str) and text.strip() else None
     except Exception:
         return None
     return None

@@ -47,7 +47,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full diagram, schema, V
 | **Viral Score (0–100)** | Weighted scoring: Star Growth (35%), Fork Progression (20%), Dev Activity (20%), Community Signals (15%), Growth for its Size (10%) with per-criterion explanations and visual breakdown bars. |
 | **Repository Intelligence** | 8-section static report, language chart, root file list, dependency detection (`package.json`, `requirements.txt`, `pyproject.toml`, `Cargo.toml`, `go.mod`), snapshot growth chart, saved offline report list, MD/JSON exports, and optional Ollama summary. |
 | **Trend Detector** | Word-boundary keyword clustering across tracked repositories with star totals, average Viral Score, top languages, and clickable samples. |
-| **Idea Generator** | Synthesizes original software concepts (problem, audience, differentiation, architecture, MVP, roadmap) from selected repos, with optional Ollama generation and MD/JSON exports. |
+| **Idea Generator** | Project briefs (audience, features, MVP, roadmap) from selected repos: a local Ollama model proposes ideas; without it, templates are filled from repository data, with MD/JSON exports. |
 | **Collections** | CRUD collections, notes (upsert), comparison table, side-by-side Viral Score Recharts bar chart, and **Markdown / JSON / CSV** exports (formula-injection hardened). |
 | **Digests & Scheduler** | Built-in digest generation and optional background auto-sync scheduler. |
 | **Plans & License (Optional)** | Disabled by default (`ENFORCE_PLANS=false` keeps all features unlocked locally). Free/Pro local license stored in SQLite, updated only through verified Stripe / Lemon Squeezy webhooks; checkout and billing portal via provider API or static links. |
