@@ -1,5 +1,6 @@
 services:
   backend:
+    image: ghcr.io/kandjourac1-arch/reporadar-backend:${REPORADAR_VERSION:-latest}
     build: ./backend
     # Local single-user deployment: backend is NOT published on the host; only nginx
     # (frontend) exposes a port, bound to loopback so the instance stays local-only.
@@ -57,6 +58,7 @@ services:
     restart: unless-stopped
 
   frontend:
+    image: ghcr.io/kandjourac1-arch/reporadar-frontend:${REPORADAR_VERSION:-latest}
     build: ./frontend
     ports:
       # Loopback only: never publish this local single-user app on all interfaces.

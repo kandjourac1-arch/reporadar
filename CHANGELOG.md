@@ -43,6 +43,10 @@ The entries below describe the release as it was before this removal.
 - Docker: build contexts exclude secrets, databases and `.venv`; Compose forwards every documented variable; nginx no longer rate-limits session checks; the theme script complies with the CSP. Windows launchers use CRLF.
 - `restore_db.py` accepts the backup path as documented.
 
+### Dependencies
+- React 19, Recharts 3 and Lucide 1.
+- Releases publish ready-made Docker images for amd64 and arm64 on GitHub Container Registry.
+
 ### Performance
 - Compact SQL snapshot stats for Viral Score, SQL-side repository filters, indexed timeline baseline lookup, single-transaction batch upserts, cross-process scheduler lease, and v4 query-path indexes.
 - Pinned backend dependencies to the tested versions (`backend/requirements.txt`).
