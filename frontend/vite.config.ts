@@ -15,11 +15,13 @@ export default defineConfig({
     },
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          charts: ["recharts"],
-          icons: ["lucide-react"],
+        codeSplitting: {
+          groups: [
+            { name: "charts", test: /node_modules[\\/]recharts[\\/]/ },
+            { name: "icons", test: /node_modules[\\/]lucide-react[\\/]/ },
+          ],
         },
       },
     },

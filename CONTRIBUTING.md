@@ -13,7 +13,7 @@ Thank you for your interest in contributing! Whether you are fixing a bug, impro
 
 ### Prerequisites
 - Python 3.11+ (tested on 3.12)
-- Node.js 20+ LTS (tested on 20 & 26)
+- Node.js 22.12+ LTS (tested on 24 & 26)
 - Git
 
 ### Backend

@@ -28,7 +28,7 @@
 
 ## Quick start
 
-You need [Python 3.11+](https://www.python.org/downloads/) (on Windows, check *Add python.exe to PATH*) and [Node.js 20+](https://nodejs.org/).
+You need [Python 3.11+](https://www.python.org/downloads/) (on Windows, check *Add python.exe to PATH*) and [Node.js 22.12+](https://nodejs.org/).
 
 ```bash
 git clone https://github.com/kandjourac1-arch/reporadar.git

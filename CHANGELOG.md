@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Building the interface from source now needs Node.js 22.12 or later. The Docker images are not affected.
+
+### Security
+- Vite 8 and Vitest 5 replace versions with known vulnerabilities in the development tools. The built application was not affected.
+
+### Dependencies
+- TypeScript 7, `@vitejs/plugin-react` 6, Lucide 1.97, FastAPI 0.170, anyio 4.17 and python-dotenv 1.2.5.
+
 ## [0.2.0] - 2026-12-29 — Local single-user hardening
 
 ### Removed

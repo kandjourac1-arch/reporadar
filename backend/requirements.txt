@@ -1,13 +1,13 @@
 # Pinned to the versions verified by the test suite / local virtualenv.
 # Update deliberately: bump a pin, re-run `pytest`, then commit both together.
-fastapi==0.168.5
+fastapi==0.170.6
 starlette==1.11.2
 uvicorn[standard]==0.58.0
 pydantic==2.14.4
 pydantic-settings==2.16.4
 httpx==0.29.0
-python-dotenv==1.2.4
-anyio==4.16.0
+python-dotenv==1.2.5
+anyio==4.17.0
 
 # Test tooling (kept here because CI/local scripts install a single requirements file).
 pytest==9.2.0
