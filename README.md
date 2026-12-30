@@ -9,7 +9,7 @@
 [![CI](https://github.com/kandjourac1-arch/reporadar/actions/workflows/ci.yml/badge.svg)](https://github.com/kandjourac1-arch/reporadar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366F1.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![React 18](https://img.shields.io/badge/React-18-06B6D4?logo=react&logoColor=white)](https://react.dev/)
+[![React 19](https://img.shields.io/badge/React-19-06B6D4?logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Local-First](https://img.shields.io/badge/Mode-Local--First%20%7C%20Offline-22C55E)](docs/ARCHITECTURE.md)
 
