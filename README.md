@@ -66,6 +66,16 @@ The API listens on **http://127.0.0.1:8000** (Swagger at `/docs`), the interface
 
 ### Docker Compose
 
+With the ready-made images (amd64 and arm64), you only need one file:
+
+```bash
+curl -O https://raw.githubusercontent.com/kandjourac1-arch/reporadar/main/docker-compose.yml
+docker compose pull
+docker compose up -d --no-build
+```
+
+To build the images yourself, from a clone of the repository:
+
 ```bash
 cp .env.example .env               # optional
 docker compose up --build
